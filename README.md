@@ -65,7 +65,7 @@ cargo install --git https://github.com/anomalyco/rune --rev <rev> rune-cli
 
 ### Windows
 
-Desktop is the `desktop` package. Use the MSVC toolchain (`x86_64-pc-windows-msvc`). The GNU toolchain also needs MinGW-w64 binutils on `PATH` because `windows-link` imports with `raw-dylib`. Upstream notes: install [MSYS2](https://www.msys2.org), run `pacman -S mingw-w64-ucrt-x86_64-binutils`, and put `C:\msys64\ucrt64\bin` on `PATH`.
+The native binary is `runemate`, built from the `desktop` package. Use the MSVC toolchain (`x86_64-pc-windows-msvc`). The GNU toolchain also needs MinGW-w64 binutils on `PATH` because `windows-link` imports with `raw-dylib`. Upstream notes: install [MSYS2](https://www.msys2.org), run `pacman -S mingw-w64-ucrt-x86_64-binutils`, and put `C:\msys64\ucrt64\bin` on `PATH`.
 
 ### Android
 

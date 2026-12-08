@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "desktop"
+name = "runemate"
 path = "src/main.rs"
 
 [features]
