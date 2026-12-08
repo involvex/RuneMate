@@ -1,0 +1,216 @@
+//! RuneMate shell shared by desktop, Android, and the web host.
+
+#![forbid(unsafe_code)]
+
+mod actions;
+mod view;
+mod workers;
+
+pub mod ui;
+
+use rune::{AppSpec, TextEdit};
+use rune_kit::diff::DiffState;
+use runemate_core::{GitStatus, Log, McpTool, Secrets, World, data_dir, load_log, load_secrets};
+
+pub use view::view;
+
+pub const TITLE: &str = "RuneMate";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Workspace,
+    Projects,
+    Skills,
+    Memory,
+    Notes,
+    Tasks,
+    Traces,
+    Settings,
+}
+
+pub struct State {
+    pub screen: Screen,
+    pub log: Log,
+    pub world: World,
+    pub secrets: Secrets,
+    pub status: String,
+    pub error: String,
+    pub stream: String,
+    pub busy: bool,
+    pub git: GitStatus,
+    pub diff: DiffState,
+    pub diff_note: String,
+    pub mcp_tools: Vec<McpTool>,
+    pub command_out: String,
+    pub composer: TextEdit,
+    pub skill_name: TextEdit,
+    pub skill_body: TextEdit,
+    pub skill_import: TextEdit,
+    pub memory_title: TextEdit,
+    pub memory_body: TextEdit,
+    pub memory_tags: TextEdit,
+    pub note_title: TextEdit,
+    pub note_body: TextEdit,
+    pub task_title: TextEdit,
+    pub project_name: TextEdit,
+    pub project_path: TextEdit,
+    pub provider_base: TextEdit,
+    pub provider_model: TextEdit,
+    pub api_key: TextEdit,
+    pub sync_url: TextEdit,
+    pub sync_bearer: TextEdit,
+    pub sync_pass: TextEdit,
+    pub device_name: TextEdit,
+    pub telegram_token: TextEdit,
+    pub mcp_command: TextEdit,
+    pub mcp_args: TextEdit,
+    pub command: TextEdit,
+    pub bundle: TextEdit,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::from_parts(Log::bootstrap("device"), Secrets::default())
+    }
+}
+
+impl State {
+    pub fn open() -> Self {
+        let fresh = !data_dir().join("log.json").exists();
+        let log = load_log().unwrap_or_else(|_| Log::bootstrap("device"));
+        let secrets = load_secrets();
+        let state = Self::from_parts(log, secrets);
+        if fresh {
+            actions::persist(&state);
+        }
+        state
+    }
+
+    fn from_parts(log: Log, secrets: Secrets) -> Self {
+        let world = log.world();
+        let settings = world.settings.clone();
+        let note = world
+            .notes
+            .iter()
+            .find(|note| note.id == settings.active_note_id)
+            .cloned();
+        let state = Self {
+            screen: Screen::Workspace,
+            log,
+            world,
+            secrets: secrets.clone(),
+            status: "Ready".into(),
+            error: String::new(),
+            stream: String::new(),
+            busy: false,
+            git: GitStatus::unavailable("Refresh to read this project's git status."),
+            diff: DiffState::default(),
+            diff_note: String::new(),
+            mcp_tools: Vec::new(),
+            command_out: String::new(),
+            composer: TextEdit::new(""),
+            skill_name: TextEdit::new(""),
+            skill_body: TextEdit::new(""),
+            skill_import: TextEdit::new("owner/repo/SKILL.md"),
+            memory_title: TextEdit::new(""),
+            memory_body: TextEdit::new(""),
+            memory_tags: TextEdit::new(""),
+            note_title: TextEdit::new(note.as_ref().map(|note| note.title.as_str()).unwrap_or("")),
+            note_body: TextEdit::new(note.as_ref().map(|note| note.body.as_str()).unwrap_or("")),
+            task_title: TextEdit::new(""),
+            project_name: TextEdit::new(""),
+            project_path: TextEdit::new(""),
+            provider_base: TextEdit::new(settings.provider_base),
+            provider_model: TextEdit::new(settings.provider_model),
+            api_key: TextEdit::new(secrets.api_key),
+            sync_url: TextEdit::new(settings.sync_url),
+            sync_bearer: TextEdit::new(secrets.sync_bearer),
+            sync_pass: TextEdit::new(secrets.sync_passphrase),
+            device_name: TextEdit::new(settings.device_name),
+            telegram_token: TextEdit::new(secrets.telegram_token),
+            mcp_command: TextEdit::new(settings.mcp_command),
+            mcp_args: TextEdit::new("{}"),
+            command: TextEdit::new(""),
+            bundle: TextEdit::new(""),
+        };
+        workers::publish(&state);
+        state
+    }
+
+    pub fn active_agent_name(&self) -> String {
+        self.world
+            .agents
+            .iter()
+            .find(|agent| agent.id == self.world.settings.active_agent_id)
+            .map(|agent| agent.name.clone())
+            .unwrap_or_else(|| "No agent".into())
+    }
+}
+
+pub fn launch(size: (f32, f32)) {
+    let application = rune::App::new(AppSpec::new(TITLE, size, State::open, view::view));
+    #[cfg(not(target_arch = "wasm32"))]
+    workers::spawn(application.handle());
+    application.run();
+}
+
+pub fn desktop_spec() -> AppSpec<State> {
+    AppSpec::new(TITLE, (1100.0, 760.0), State::open, view::view)
+}
+
+#[cfg(target_os = "android")]
+pub fn start() {
+    launch((390.0, 844.0));
+}
+
+#[cfg(target_os = "android")]
+rune::android_main!(start);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn runtime() -> Runtime<State> {
+        Runtime::new(
+            State::default(),
+            view::view,
+            (1100.0, 760.0),
+            Env::new(true, 2.0),
+        )
+    }
+
+    #[test]
+    fn workspace_shows_an_empty_thread_and_widgets() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        assert!(rt.find("toolbar").is_some());
+        assert!(rt.find("sidebar").is_some());
+        assert!(rt.find("content").is_some());
+        assert!(rt.find("workspace").is_some());
+        assert!(rt.find("empty-thread").is_some());
+        assert!(rt.find("widget-agent").is_some());
+    }
+
+    #[test]
+    fn navigation_opens_notes_projects_and_settings() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        tap(&mut rt, "nav-notes");
+        assert!(rt.find("notes").is_some());
+        tap(&mut rt, "nav-projects");
+        assert!(rt.find("projects").is_some());
+        assert!(rt.find("diff").is_some());
+        tap(&mut rt, "nav-settings");
+        assert!(rt.find("settings").is_some());
+        tap(&mut rt, "nav-tasks");
+        assert!(rt.find("tasks").is_some());
+    }
+
+    fn tap(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+}

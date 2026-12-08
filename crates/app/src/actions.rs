@@ -1,0 +1,710 @@
+//! UI mutations. Network and process work is handed to [`crate::workers`].
+
+use rune::TextEdit;
+use rune_kit::diff::DiffState;
+use runemate_core::{
+    Agent, ChatMessage, ChatRequest, GitStatus, MEMORY, MESSAGE, McpTool, MemoryNote, Message,
+    NOTE, Note, PROJECT, Project, SETTINGS, SKILL, Skill, TASK, TRACE, Task, Trace, TurnTrace,
+    assemble, daily_summary_request, export_bundle, github_raw_url, import_bundle, save_log,
+    save_secrets, to_json,
+};
+
+use crate::Screen;
+use crate::State;
+use crate::workers::{self, Job};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Widget {
+    Tasks,
+    Summary,
+    Sync,
+    Agent,
+}
+
+pub fn persist(state: &State) {
+    let _ = save_log(&state.log);
+    let _ = save_secrets(&state.secrets);
+    workers::publish(state);
+}
+
+pub fn go(state: &mut State, screen: Screen) {
+    state.screen = screen;
+    state.error.clear();
+}
+
+pub fn select_agent(state: &mut State, id: &str) {
+    let mut settings = state.world.settings.clone();
+    settings.active_agent_id = id.to_string();
+    settings.telegram_agent_id = id.to_string();
+    commit_settings(state, settings);
+}
+
+pub fn select_thread(state: &mut State, id: &str) {
+    let mut settings = state.world.settings.clone();
+    settings.active_thread_id = id.to_string();
+    commit_settings(state, settings);
+}
+
+pub fn send(state: &mut State) {
+    let text = state.composer.text.trim().to_string();
+    if text.is_empty() || state.busy {
+        return;
+    }
+    let thread = state.world.settings.active_thread_id.clone();
+    let mut messages = assemble(&state.world, &state.world.settings.active_agent_id, &thread);
+    messages.push(ChatMessage::user(text.clone()));
+    push_message(state, &thread, "user", &text);
+    state.composer = TextEdit::new("");
+    state.stream.clear();
+    refresh(state);
+    dispatch_chat(state, messages, thread, false);
+}
+
+pub fn summarize(state: &mut State) {
+    if state.busy {
+        return;
+    }
+    let prompt = daily_summary_request(&state.world);
+    let thread = state.world.settings.active_thread_id.clone();
+    let mut messages = assemble(&state.world, &state.world.settings.active_agent_id, &thread);
+    messages.push(ChatMessage::user(prompt));
+    dispatch_chat(state, messages, thread, true);
+}
+
+pub fn finish_chat(
+    state: &mut State,
+    thread_id: String,
+    text: String,
+    traces: Vec<TurnTrace>,
+    summary: bool,
+    error: Option<String>,
+) {
+    state.busy = false;
+    state.stream.clear();
+    if let Some(error) = error {
+        state.error = error.clone();
+        push_trace(state, &thread_id, "model error", &error, "error");
+        state.status = "Ready".into();
+        refresh(state);
+        return;
+    }
+    if summary {
+        let mut settings = state.world.settings.clone();
+        settings.last_summary = text.clone();
+        state.log.append(
+            NOTE,
+            to_json(&Note {
+                id: format!("summary-{}", state.log.lamport + 1),
+                title: "Daily summary".into(),
+                body: text.clone(),
+            }),
+        );
+        state.log.append(SETTINGS, to_json(&settings));
+        state.status = "Summary saved".into();
+    } else if !text.is_empty() {
+        push_message(state, &thread_id, "assistant", &text);
+        state.status = "Ready".into();
+    }
+    for trace in traces {
+        push_trace(state, &thread_id, &trace.title, &trace.detail, &trace.level);
+    }
+    refresh(state);
+}
+
+pub fn accept_stream(state: &mut State, text: String) {
+    state.stream = text;
+}
+
+pub fn save_skill(state: &mut State) {
+    let name = state.skill_name.text.trim().to_string();
+    if name.is_empty() {
+        state.error = "Name the skill first.".into();
+        return;
+    }
+    let id = slug(&name);
+    state.log.append(
+        SKILL,
+        to_json(&Skill {
+            id: id.clone(),
+            name,
+            body: state.skill_body.text.clone(),
+            source: "local".into(),
+        }),
+    );
+    attach_skill(state, &id);
+    state.skill_name = TextEdit::new("");
+    state.skill_body = TextEdit::new("");
+    state.status = "Skill saved".into();
+    refresh(state);
+}
+
+pub fn import_skill(state: &mut State) {
+    let spec = state.skill_import.text.trim().to_string();
+    match github_raw_url(&spec) {
+        Ok(url) => {
+            state.status = "Importing skill".into();
+            if !workers::enqueue(Job::ImportSkill { url, spec }) {
+                state.error = native_only();
+            }
+        }
+        Err(error) => state.error = error,
+    }
+}
+
+pub fn finish_import(state: &mut State, spec: String, body: Result<String, String>) {
+    match body {
+        Ok(body) => {
+            let name = spec
+                .rsplit('/')
+                .next()
+                .unwrap_or("skill")
+                .trim_end_matches(".md");
+            let id = slug(name);
+            state.log.append(
+                SKILL,
+                to_json(&Skill {
+                    id: id.clone(),
+                    name: name.to_string(),
+                    body,
+                    source: spec,
+                }),
+            );
+            attach_skill(state, &id);
+            state.status = "Skill imported".into();
+            refresh(state);
+        }
+        Err(error) => state.error = error,
+    }
+}
+
+pub fn save_memory(state: &mut State) {
+    let title = state.memory_title.text.trim().to_string();
+    if title.is_empty() {
+        state.error = "Give the memory a title.".into();
+        return;
+    }
+    let tags = state
+        .memory_tags
+        .text
+        .split(',')
+        .map(|tag| tag.trim().to_string())
+        .filter(|tag| !tag.is_empty())
+        .collect::<Vec<_>>();
+    state.log.append(
+        MEMORY,
+        to_json(&MemoryNote {
+            id: format!("memory-{}", state.log.lamport + 1),
+            title,
+            body: state.memory_body.text.clone(),
+            tags,
+        }),
+    );
+    state.memory_title = TextEdit::new("");
+    state.memory_body = TextEdit::new("");
+    state.memory_tags = TextEdit::new("");
+    state.status = "Memory saved".into();
+    refresh(state);
+}
+
+pub fn open_note(state: &mut State, id: &str) {
+    let mut settings = state.world.settings.clone();
+    settings.active_note_id = id.to_string();
+    if let Some(note) = state.world.notes.iter().find(|note| note.id == id) {
+        state.note_title = TextEdit::new(note.title.clone());
+        state.note_body = TextEdit::new(note.body.clone());
+    }
+    commit_settings(state, settings);
+}
+
+pub fn save_note(state: &mut State) {
+    let id = if state.world.settings.active_note_id.is_empty() {
+        format!("note-{}", state.log.lamport + 1)
+    } else {
+        state.world.settings.active_note_id.clone()
+    };
+    let title = {
+        let title = state.note_title.text.trim();
+        if title.is_empty() { "Untitled" } else { title }
+    };
+    state.log.append(
+        NOTE,
+        to_json(&Note {
+            id: id.clone(),
+            title: title.to_string(),
+            body: state.note_body.text.clone(),
+        }),
+    );
+    let mut settings = state.world.settings.clone();
+    settings.active_note_id = id;
+    state.log.append(SETTINGS, to_json(&settings));
+    state.status = "Note saved".into();
+    refresh(state);
+}
+
+pub fn add_task(state: &mut State) {
+    let title = state.task_title.text.trim().to_string();
+    if title.is_empty() {
+        return;
+    }
+    state.log.append(
+        TASK,
+        to_json(&Task {
+            id: format!("task-{}", state.log.lamport + 1),
+            title,
+            done: false,
+        }),
+    );
+    state.task_title = TextEdit::new("");
+    state.status = "Task added".into();
+    refresh(state);
+}
+
+pub fn toggle_task(state: &mut State, id: &str) {
+    let Some(task) = state.world.tasks.iter().find(|task| task.id == id).cloned() else {
+        return;
+    };
+    state.log.append(
+        TASK,
+        to_json(&Task {
+            done: !task.done,
+            ..task
+        }),
+    );
+    refresh(state);
+}
+
+pub fn add_project(state: &mut State) {
+    let name = state.project_name.text.trim().to_string();
+    let path = state.project_path.text.trim().to_string();
+    if name.is_empty() || path.is_empty() {
+        state.error = "A project needs a name and a filesystem path.".into();
+        return;
+    }
+    let id = format!("project-{}", state.log.lamport + 1);
+    state.log.append(
+        PROJECT,
+        to_json(&Project {
+            id: id.clone(),
+            name,
+            path,
+        }),
+    );
+    let mut settings = state.world.settings.clone();
+    settings.active_project_id = id;
+    state.log.append(SETTINGS, to_json(&settings));
+    state.project_name = TextEdit::new("");
+    state.project_path = TextEdit::new("");
+    state.status = "Project added".into();
+    refresh(state);
+}
+
+pub fn select_project(state: &mut State, id: &str) {
+    let mut settings = state.world.settings.clone();
+    settings.active_project_id = id.to_string();
+    commit_settings(state, settings);
+}
+
+pub fn refresh_git(state: &mut State) {
+    if !native_desktop() {
+        state.git = GitStatus::unavailable("Git status runs on the desktop app.");
+        state.diff_note = state.git.detail.clone();
+        return;
+    }
+    let Some(project) = active_project(state) else {
+        state.error = "Add a project path first.".into();
+        return;
+    };
+    let path = project.path.clone();
+    state.status = "Reading git".into();
+    if !workers::enqueue(Job::Git { path }) {
+        state.error = native_only();
+    }
+}
+
+pub fn finish_git(
+    state: &mut State,
+    status: Result<GitStatus, String>,
+    diff: Result<String, String>,
+) {
+    match status {
+        Ok(status) => state.git = status,
+        Err(error) => state.git = GitStatus::unavailable(error),
+    }
+    match diff {
+        Ok(patch) => {
+            let files = rune_kit::diff::parse(&patch);
+            if files.is_empty() {
+                state.diff = DiffState::default();
+                state.diff_note = if patch.trim().is_empty() {
+                    "Working tree matches HEAD.".into()
+                } else {
+                    patch
+                };
+            } else {
+                state.diff = DiffState::new(files);
+                state.diff_note.clear();
+            }
+        }
+        Err(error) => {
+            state.diff = DiffState::default();
+            state.diff_note = error;
+        }
+    }
+    state.status = "Ready".into();
+}
+
+pub fn run_command(state: &mut State) {
+    if !native_desktop() {
+        state.command_out = "The command runner is part of the desktop app.".into();
+        return;
+    }
+    let line = state.command.text.clone();
+    state.status = "Running command".into();
+    if !workers::enqueue(Job::Command { line }) {
+        state.error = native_only();
+    }
+}
+
+pub fn finish_command(state: &mut State, output: Result<String, String>) {
+    state.command_out = match output {
+        Ok(text) => text,
+        Err(error) => error,
+    };
+    state.status = "Ready".into();
+}
+
+pub fn list_mcp(state: &mut State) {
+    remember_settings(state);
+    if !native_desktop() {
+        state.error = "MCP stdio runs on the desktop app.".into();
+        return;
+    }
+    let command = state.world.settings.mcp_command.clone();
+    state.status = "Asking MCP server".into();
+    if !workers::enqueue(Job::McpList { command }) {
+        state.error = native_only();
+    }
+}
+
+pub fn finish_mcp_list(state: &mut State, tools: Result<Vec<McpTool>, String>) {
+    match tools {
+        Ok(tools) => {
+            state.status = format!("{} tools", tools.len());
+            state.mcp_tools = tools;
+        }
+        Err(error) => state.error = error,
+    }
+}
+
+pub fn call_mcp(state: &mut State, name: &str) {
+    if !native_desktop() {
+        state.error = "MCP stdio runs on the desktop app.".into();
+        return;
+    }
+    let command = state.world.settings.mcp_command.clone();
+    let arguments = state.mcp_args.text.clone();
+    let name = name.to_string();
+    state.status = format!("Calling {name}");
+    if !workers::enqueue(Job::McpCall {
+        command,
+        name,
+        arguments,
+    }) {
+        state.error = native_only();
+    }
+}
+
+pub fn finish_mcp_call(state: &mut State, name: String, result: Result<String, String>) {
+    let (detail, level) = match result {
+        Ok(text) => (text, "info"),
+        Err(error) => (error, "error"),
+    };
+    let thread = state.world.settings.active_thread_id.clone();
+    push_trace(state, &thread, &format!("mcp {name}"), &detail, level);
+    state.command_out = detail;
+    state.status = "Ready".into();
+    refresh(state);
+}
+
+pub fn save_settings(state: &mut State) {
+    remember_settings(state);
+    state.status = "Settings saved".into();
+    refresh(state);
+}
+
+pub fn set_preset(state: &mut State, preset: &str) {
+    let (base, model) = runemate_core::preset(preset);
+    if !base.is_empty() {
+        state.provider_base = TextEdit::new(base);
+        state.provider_model = TextEdit::new(model);
+    }
+    remember_settings(state);
+    let mut settings = state.world.settings.clone();
+    settings.provider_preset = preset.to_string();
+    commit_settings(state, settings);
+}
+
+pub fn toggle_widget(state: &mut State, which: Widget) {
+    let mut settings = draft_settings(state);
+    match which {
+        Widget::Tasks => settings.show_tasks = !settings.show_tasks,
+        Widget::Summary => settings.show_summary = !settings.show_summary,
+        Widget::Sync => settings.show_sync = !settings.show_sync,
+        Widget::Agent => settings.show_agent = !settings.show_agent,
+    }
+    commit_settings(state, settings);
+}
+
+pub fn sync_now(state: &mut State) {
+    remember_settings(state);
+    if state.world.settings.sync_url.is_empty() && state.sync_url.text.trim().is_empty() {
+        state.error =
+            "Set a sync URL first. Export a bundle if you want to copy it by hand.".into();
+        return;
+    }
+    let url = if state.sync_url.text.trim().is_empty() {
+        state.world.settings.sync_url.clone()
+    } else {
+        state.sync_url.text.trim().to_string()
+    };
+    state.busy = true;
+    state.status = "Syncing".into();
+    let job = Job::Sync {
+        log: state.log.clone(),
+        passphrase: state.secrets.sync_passphrase.clone(),
+        bearer: state.secrets.sync_bearer.clone(),
+        url,
+    };
+    if !workers::enqueue(job) {
+        state.busy = false;
+        state.error = "HTTP sync runs in the desktop or Android app.".into();
+    }
+}
+
+pub fn finish_sync(state: &mut State, result: Result<runemate_core::Log, String>) {
+    state.busy = false;
+    match result {
+        Ok(log) => {
+            state.log = log;
+            state.status = "Sync finished".into();
+            refresh(state);
+        }
+        Err(error) => {
+            state.error = error;
+            state.status = "Ready".into();
+        }
+    }
+}
+
+pub fn export_now(state: &mut State) {
+    remember_settings(state);
+    match export_bundle(&state.log, &state.secrets.sync_passphrase) {
+        Ok(text) => {
+            state.bundle = TextEdit::new(text);
+            state.status = "Bundle ready".into();
+        }
+        Err(error) => state.error = error,
+    }
+}
+
+pub fn import_now(state: &mut State) {
+    remember_settings(state);
+    match import_bundle(
+        &mut state.log,
+        &state.secrets.sync_passphrase,
+        &state.bundle.text,
+    ) {
+        Ok(added) => {
+            state.status = format!("Imported {added} events");
+            refresh(state);
+        }
+        Err(error) => state.error = error,
+    }
+}
+
+pub fn new_agent(state: &mut State) {
+    let id = format!("agent-{}", state.log.lamport + 1);
+    state.log.append(
+        runemate_core::AGENT,
+        to_json(&Agent {
+            id: id.clone(),
+            name: "New agent".into(),
+            system: "You are a focused helper inside RuneMate.".into(),
+            model: String::new(),
+            skill_ids: Vec::new(),
+            memory_scope: "all".into(),
+        }),
+    );
+    let mut settings = state.world.settings.clone();
+    settings.active_agent_id = id;
+    state.log.append(SETTINGS, to_json(&settings));
+    state.status = "Agent added".into();
+    refresh(state);
+}
+
+pub fn record_telegram(
+    state: &mut State,
+    chat_id: i64,
+    inbound: String,
+    reply: String,
+    offset: i64,
+) {
+    let thread = state.world.settings.active_thread_id.clone();
+    push_message(
+        state,
+        &thread,
+        "user",
+        &format!("Telegram {chat_id}: {inbound}"),
+    );
+    if !reply.is_empty() {
+        push_message(state, &thread, "assistant", &reply);
+    }
+    state.log.telegram_offset = offset;
+    push_trace(state, &thread, "telegram", &inbound, "info");
+    refresh(state);
+}
+
+fn dispatch_chat(state: &mut State, messages: Vec<ChatMessage>, thread_id: String, summary: bool) {
+    let request = ChatRequest {
+        base_url: state.provider_base.text.trim().to_string(),
+        api_key: state.api_key.text.trim().to_string(),
+        model: model_name(state),
+        messages,
+        tools: state.mcp_tools.clone(),
+    };
+    state.busy = true;
+    state.error.clear();
+    state.status = if summary {
+        "Summarizing".into()
+    } else {
+        "Waiting for the model".into()
+    };
+    let mcp_command = state.mcp_command.text.clone();
+    if !workers::enqueue(Job::Chat {
+        request,
+        thread_id,
+        summary,
+        mcp_command,
+    }) {
+        state.busy = false;
+        state.status = "Ready".into();
+        state.error = native_only();
+    }
+}
+
+fn model_name(state: &State) -> String {
+    let agent_model = state
+        .world
+        .agents
+        .iter()
+        .find(|agent| agent.id == state.world.settings.active_agent_id)
+        .map(|agent| agent.model.clone())
+        .unwrap_or_default();
+    if !agent_model.trim().is_empty() {
+        agent_model
+    } else {
+        state.provider_model.text.trim().to_string()
+    }
+}
+
+fn push_message(state: &mut State, thread_id: &str, role: &str, text: &str) {
+    state.log.append(
+        MESSAGE,
+        to_json(&Message {
+            id: format!("msg-{}-{role}", state.log.lamport + 1),
+            thread_id: thread_id.to_string(),
+            role: role.to_string(),
+            text: text.to_string(),
+        }),
+    );
+}
+
+fn push_trace(state: &mut State, thread_id: &str, title: &str, detail: &str, level: &str) {
+    state.log.append(
+        TRACE,
+        to_json(&Trace {
+            id: format!("trace-{}", state.log.lamport + 1),
+            thread_id: thread_id.to_string(),
+            title: title.to_string(),
+            detail: detail.chars().take(4_000).collect(),
+            level: level.to_string(),
+        }),
+    );
+}
+
+fn attach_skill(state: &mut State, id: &str) {
+    let Some(mut agent) = state
+        .world
+        .agents
+        .iter()
+        .find(|agent| agent.id == state.world.settings.active_agent_id)
+        .cloned()
+    else {
+        return;
+    };
+    if !agent.skill_ids.iter().any(|existing| existing == id) {
+        agent.skill_ids.push(id.to_string());
+        state.log.append(runemate_core::AGENT, to_json(&agent));
+    }
+}
+
+fn remember_settings(state: &mut State) {
+    let settings = draft_settings(state);
+    state.secrets.api_key = state.api_key.text.trim().to_string();
+    state.secrets.sync_bearer = state.sync_bearer.text.trim().to_string();
+    state.secrets.sync_passphrase = state.sync_pass.text.to_string();
+    state.secrets.telegram_token = state.telegram_token.text.trim().to_string();
+    commit_settings(state, settings);
+}
+
+fn draft_settings(state: &State) -> runemate_core::Settings {
+    let mut settings = state.world.settings.clone();
+    settings.device_name = state.device_name.text.trim().to_string();
+    settings.provider_base = state.provider_base.text.trim().to_string();
+    settings.provider_model = state.provider_model.text.trim().to_string();
+    settings.sync_url = state.sync_url.text.trim().to_string();
+    settings.mcp_command = state.mcp_command.text.trim().to_string();
+    settings
+}
+
+fn commit_settings(state: &mut State, settings: runemate_core::Settings) {
+    state.log.append(SETTINGS, to_json(&settings));
+    refresh(state);
+}
+
+fn refresh(state: &mut State) {
+    state.world = state.log.world();
+    persist(state);
+}
+
+fn active_project(state: &State) -> Option<&Project> {
+    let id = &state.world.settings.active_project_id;
+    state
+        .world
+        .projects
+        .iter()
+        .find(|project| &project.id == id)
+}
+
+fn slug(name: &str) -> String {
+    let slug: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() { "item".into() } else { slug }
+}
+
+pub fn native_desktop() -> bool {
+    cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+}
+
+fn native_only() -> String {
+    "This action runs in the desktop or Android app.".into()
+}
