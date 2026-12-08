@@ -1,0 +1,19 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "runemate"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+hot = ["rune/hot"]
+
+[dependencies]
+runemate-core = { path = "../core" }
+rune = { workspace = true }
+rune-kit = { workspace = true, features = ["markdown"] }
+rune-theme-opencode = { workspace = true }
