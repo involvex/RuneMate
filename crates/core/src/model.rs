@@ -1,0 +1,250 @@
+//! Domain records and the fold from the event log into the current world.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub const AGENT: &str = "agent.upsert";
+pub const THREAD: &str = "thread.upsert";
+pub const MESSAGE: &str = "message.append";
+pub const SKILL: &str = "skill.upsert";
+pub const MEMORY: &str = "memory.upsert";
+pub const NOTE: &str = "note.upsert";
+pub const TASK: &str = "task.upsert";
+pub const PROJECT: &str = "project.upsert";
+pub const TRACE: &str = "trace.append";
+pub const SETTINGS: &str = "settings.patch";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Event {
+    pub id: String,
+    pub device_id: String,
+    pub lamport: u64,
+    pub kind: String,
+    pub payload: Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    pub system: String,
+    pub model: String,
+    pub skill_ids: Vec<String>,
+    pub memory_scope: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Thread {
+    pub id: String,
+    pub agent_id: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Message {
+    pub id: String,
+    pub thread_id: String,
+    pub role: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Skill {
+    pub id: String,
+    pub name: String,
+    pub body: String,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct MemoryNote {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Note {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Trace {
+    pub id: String,
+    pub thread_id: String,
+    pub title: String,
+    pub detail: String,
+    pub level: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Settings {
+    pub device_name: String,
+    pub show_tasks: bool,
+    pub show_summary: bool,
+    pub show_sync: bool,
+    pub show_agent: bool,
+    pub provider_preset: String,
+    pub provider_base: String,
+    pub provider_model: String,
+    pub sync_url: String,
+    pub telegram_agent_id: String,
+    pub mcp_command: String,
+    pub active_agent_id: String,
+    pub active_thread_id: String,
+    pub active_project_id: String,
+    pub active_note_id: String,
+    pub active_skill_id: String,
+    pub last_summary: String,
+}
+
+impl Settings {
+    pub fn fresh(agent_id: &str, thread_id: &str) -> Self {
+        let (base, model) = preset("ollama");
+        Self {
+            device_name: "This device".into(),
+            show_tasks: true,
+            show_summary: true,
+            show_sync: true,
+            show_agent: true,
+            provider_preset: "ollama".into(),
+            provider_base: base.into(),
+            provider_model: model.into(),
+            sync_url: String::new(),
+            telegram_agent_id: agent_id.into(),
+            mcp_command: String::new(),
+            active_agent_id: agent_id.into(),
+            active_thread_id: thread_id.into(),
+            active_project_id: String::new(),
+            active_note_id: "welcome".into(),
+            active_skill_id: String::new(),
+            last_summary: String::new(),
+        }
+    }
+}
+
+/// Base URL and default model for a named provider. Unknown names stay custom.
+pub fn preset(name: &str) -> (&'static str, &'static str) {
+    match name {
+        "openai" => ("https://api.openai.com/v1", "gpt-4o-mini"),
+        "openrouter" => ("https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
+        "ollama" => ("http://127.0.0.1:11434/v1", "llama3.2"),
+        "lmstudio" => ("http://127.0.0.1:1234/v1", "local-model"),
+        _ => ("", ""),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct World {
+    pub agents: Vec<Agent>,
+    pub threads: Vec<Thread>,
+    pub messages: Vec<Message>,
+    pub skills: Vec<Skill>,
+    pub memories: Vec<MemoryNote>,
+    pub notes: Vec<Note>,
+    pub tasks: Vec<Task>,
+    pub projects: Vec<Project>,
+    pub traces: Vec<Trace>,
+    pub settings: Settings,
+}
+
+impl World {
+    pub fn fold(events: &[Event]) -> Self {
+        let mut ordered = events.to_vec();
+        ordered.sort_by(|a, b| a.lamport.cmp(&b.lamport).then(a.id.cmp(&b.id)));
+        let mut world = World {
+            agents: Vec::new(),
+            threads: Vec::new(),
+            messages: Vec::new(),
+            skills: Vec::new(),
+            memories: Vec::new(),
+            notes: Vec::new(),
+            tasks: Vec::new(),
+            projects: Vec::new(),
+            traces: Vec::new(),
+            settings: Settings::fresh("mate", "today"),
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for event in ordered {
+            if !seen.insert(event.id.clone()) {
+                continue;
+            }
+            apply(&mut world, &event);
+        }
+        world
+    }
+}
+
+fn apply(world: &mut World, event: &Event) {
+    let payload = &event.payload;
+    match event.kind.as_str() {
+        AGENT => upsert(&mut world.agents, payload, |a: &Agent| a.id.clone()),
+        THREAD => upsert(&mut world.threads, payload, |t: &Thread| t.id.clone()),
+        MESSAGE => upsert(&mut world.messages, payload, |m: &Message| m.id.clone()),
+        SKILL => upsert(&mut world.skills, payload, |s: &Skill| s.id.clone()),
+        MEMORY => upsert(&mut world.memories, payload, |m: &MemoryNote| m.id.clone()),
+        NOTE => upsert(&mut world.notes, payload, |n: &Note| n.id.clone()),
+        TASK => upsert(&mut world.tasks, payload, |t: &Task| t.id.clone()),
+        PROJECT => upsert(&mut world.projects, payload, |p: &Project| p.id.clone()),
+        TRACE => upsert(&mut world.traces, payload, |t: &Trace| t.id.clone()),
+        SETTINGS => {
+            if let Ok(settings) = serde_json::from_value(payload.clone()) {
+                world.settings = settings;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn upsert<T: for<'de> Deserialize<'de>>(
+    items: &mut Vec<T>,
+    payload: &Value,
+    id_of: impl Fn(&T) -> String,
+) {
+    let Ok(next) = serde_json::from_value::<T>(payload.clone()) else {
+        return;
+    };
+    let id = id_of(&next);
+    if let Some(slot) = items.iter_mut().find(|item| id_of(item) == id) {
+        *slot = next;
+    } else {
+        items.push(next);
+    }
+}
+
+pub fn mate_system() -> String {
+    "You are Mate, a personal agent inside RuneMate. Help with the user's tasks, notes, and projects. Be concise. When a tool result is present, use it. Do not invent tool output.".into()
+}
+
+pub fn welcome_note() -> Note {
+    Note {
+        id: "welcome".into(),
+        title: "Welcome to RuneMate".into(),
+        body: "RuneMate keeps agents, skills, and memory on this device.\n\n\
+               Set a provider under Settings. Ollama and LM Studio work without an account. \
+               Skills can be written here or imported from `owner/repo/path` on GitHub.\n\n\
+               ```rust\nfn main() {\n    println!(\"offline first\");\n}\n```\n"
+            .into(),
+    }
+}
+
+pub fn to_json<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).unwrap_or(json!({}))
+}
