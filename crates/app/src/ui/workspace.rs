@@ -1,0 +1,199 @@
+//! Agent thread, composer, and the home widgets.
+
+use rune::{El, ScrollSpec, col, row, text};
+use rune_kit::{Button, Kit, TextArea};
+
+use crate::State;
+use crate::actions;
+use crate::ui::chrome::{self, FONT_UI, FONT_UI_SEMIBOLD};
+
+pub fn page(state: &State, kit: &Kit) -> El {
+    let widgets = widgets(state, kit);
+    let thread = thread(state, kit);
+    let composer = TextArea::new(&state.composer)
+        .label("Message")
+        .placeholder("Ask Mate, or leave a task for the daily summary")
+        .rows(3)
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.composer)
+        .on_submit(|state: &mut State, _| actions::send(state))
+        .build(kit)
+        .key("composer");
+    let send = Button::new(if state.busy { "Working" } else { "Send" })
+        .on_press(|state: &mut State| actions::send(state))
+        .build(kit)
+        .key("send");
+    let summarize = Button::new("Summarize today")
+        .on_press(|state: &mut State| actions::summarize(state))
+        .build(kit)
+        .key("summarize");
+
+    chrome::page(
+        kit,
+        "workspace",
+        col()
+            .w_full()
+            .h_full()
+            .gap(12.0)
+            .child(widgets)
+            .child(pickers(state, kit))
+            .child(chrome::section_title(
+                kit,
+                &format!("{} · {}", state.active_agent_name(), thread_title(state)),
+            ))
+            .child(thread)
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .child(composer)
+                    .child(send)
+                    .child(summarize),
+            ),
+    )
+}
+
+fn pickers(state: &State, kit: &Kit) -> El {
+    let mut agents = row().gap(6.0).key("agents");
+    for agent in &state.world.agents {
+        let id = agent.id.clone();
+        let label = agent.name.clone();
+        agents = agents.child(
+            Button::new(label)
+                .on_press(move |state: &mut State| actions::select_agent(state, &id))
+                .build(kit),
+        );
+    }
+    let mut threads = row().gap(6.0).key("threads");
+    for thread in &state.world.threads {
+        let id = thread.id.clone();
+        let label = thread.title.clone();
+        threads = threads.child(
+            Button::new(label)
+                .on_press(move |state: &mut State| actions::select_thread(state, &id))
+                .build(kit),
+        );
+    }
+    col().w_full().gap(6.0).child(agents).child(threads)
+}
+
+fn widgets(state: &State, kit: &Kit) -> El {
+    let settings = &state.world.settings;
+    let mut row = row().key("widgets").w_full().gap(8.0);
+    if settings.show_agent {
+        row = row.child(card(
+            kit,
+            "widget-agent",
+            "Agent",
+            &state.active_agent_name(),
+        ));
+    }
+    if settings.show_tasks {
+        let open = state.world.tasks.iter().filter(|task| !task.done).count();
+        row = row.child(card(kit, "widget-tasks", "Open tasks", &open.to_string()));
+    }
+    if settings.show_summary {
+        let summary = if settings.last_summary.is_empty() {
+            "No summary yet".to_string()
+        } else {
+            settings.last_summary.chars().take(80).collect()
+        };
+        row = row.child(card(kit, "widget-summary", "Today", &summary));
+    }
+    if settings.show_sync {
+        row = row.child(card(
+            kit,
+            "widget-sync",
+            "Sync cursor",
+            &state.log.sync_cursor.to_string(),
+        ));
+    }
+    row
+}
+
+fn card(kit: &Kit, key: &str, title: &str, body: &str) -> El {
+    col()
+        .key(key)
+        .w(180.0)
+        .padding(12.0)
+        .gap(6.0)
+        .radius(6.0)
+        .fill(kit.c.bg_base)
+        .border(1.0, kit.c.border_muted)
+        .child(
+            text(title.to_string())
+                .font(FONT_UI_SEMIBOLD)
+                .color(kit.c.text_base),
+        )
+        .child(
+            text(body.to_string())
+                .font(FONT_UI)
+                .color(kit.c.text_muted)
+                .wrap(),
+        )
+}
+
+fn thread(state: &State, kit: &Kit) -> El {
+    let messages: Vec<_> = state
+        .world
+        .messages
+        .iter()
+        .filter(|message| message.thread_id == state.world.settings.active_thread_id)
+        .collect();
+    let mut list = col().w_full().gap(8.0).py(8.0);
+    if messages.is_empty() && state.stream.is_empty() {
+        list = list.child(
+            chrome::muted(
+                kit,
+                "No messages yet. Write one below, or import a skill and attach it to Mate.",
+            )
+            .key("empty-thread"),
+        );
+    }
+    for message in messages.iter().rev().take(40).rev() {
+        let mine = message.role == "user";
+        list = list.child(
+            col()
+                .w_full()
+                .padding(10.0)
+                .radius(6.0)
+                .fill(if mine { kit.c.bg_base } else { kit.c.layer_02 })
+                .child(
+                    text(message.role.clone())
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(kit.c.text_muted),
+                )
+                .child(
+                    text(message.text.clone())
+                        .font(FONT_UI)
+                        .color(kit.c.text_base)
+                        .wrap(),
+                ),
+        );
+    }
+    if !state.stream.is_empty() {
+        list = list.child(
+            text(state.stream.clone())
+                .font(FONT_UI)
+                .color(kit.c.text_base)
+                .wrap()
+                .key("stream"),
+        );
+    }
+    col()
+        .key("thread")
+        .w_full()
+        .grow(1.0)
+        .scroll(ScrollSpec::stick_bottom())
+        .child(list)
+}
+
+fn thread_title(state: &State) -> String {
+    state
+        .world
+        .threads
+        .iter()
+        .find(|thread| thread.id == state.world.settings.active_thread_id)
+        .map(|thread| thread.title.clone())
+        .unwrap_or_else(|| "Thread".into())
+}

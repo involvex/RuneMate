@@ -1,0 +1,227 @@
+//! OpenCode shell: title strip, toolbar, sidebar, and the active page.
+
+use rune::{Cx, El, Spring, TextStyle, col, el, row, spacer, text};
+use rune_kit::{Button, Kit};
+
+use crate::Screen;
+use crate::State;
+use crate::actions;
+use crate::ui::{lists, projects, settings, traces, workspace};
+
+const TITLEBAR_H: f32 = 28.0;
+const TOOLBAR_H: f32 = 50.0;
+const SIDEBAR_W: f32 = 220.0;
+const RADIUS: f32 = 6.0;
+const SPRING: Spring = Spring::new(0.28, 0.0);
+
+pub const FONT_UI: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
+pub const FONT_UI_SEMIBOLD: TextStyle = TextStyle::new(12.0, 600.0).lh(16.0);
+pub const FONT_MD: TextStyle = TextStyle::new(14.0, 600.0).lh(19.0).tracking(-0.05);
+
+fn titlebar_h() -> f32 {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        TITLEBAR_H
+    } else {
+        0.0
+    }
+}
+
+pub fn root(state: &State, cx: &mut Cx<State>) -> El {
+    let dark = cx.system_dark();
+    let kit = rune_theme_opencode::kit(dark);
+    let [top, right, bottom, left] = cx.safe_area();
+    let bottom_pad = bottom.max(cx.keyboard_inset());
+
+    let title_strip = el()
+        .key("titlebar")
+        .w_full()
+        .h(titlebar_h())
+        .fill(kit.c.bg_deep);
+
+    let status = if state.error.is_empty() {
+        state.status.clone()
+    } else {
+        state.error.clone()
+    };
+    let toolbar = row()
+        .key("toolbar")
+        .w_full()
+        .h(TOOLBAR_H)
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .fill(kit.c.bg_deep)
+        .child(text(crate::TITLE).font(FONT_MD).color(kit.c.text_base))
+        .child(spacer())
+        .child(
+            text(status)
+                .font(FONT_UI)
+                .color(kit.c.text_muted)
+                .key("status"),
+        );
+
+    let sidebar = col()
+        .key("sidebar")
+        .w(SIDEBAR_W)
+        .h_full()
+        .padding(8.0)
+        .gap(4.0)
+        .fill(kit.c.bg_base)
+        .child(nav(
+            &kit,
+            "Workspace",
+            "nav-workspace",
+            state.screen == Screen::Workspace,
+            Screen::Workspace,
+        ))
+        .child(nav(
+            &kit,
+            "Projects",
+            "nav-projects",
+            state.screen == Screen::Projects,
+            Screen::Projects,
+        ))
+        .child(nav(
+            &kit,
+            "Skills",
+            "nav-skills",
+            state.screen == Screen::Skills,
+            Screen::Skills,
+        ))
+        .child(nav(
+            &kit,
+            "Memory",
+            "nav-memory",
+            state.screen == Screen::Memory,
+            Screen::Memory,
+        ))
+        .child(nav(
+            &kit,
+            "Notes",
+            "nav-notes",
+            state.screen == Screen::Notes,
+            Screen::Notes,
+        ))
+        .child(nav(
+            &kit,
+            "Tasks",
+            "nav-tasks",
+            state.screen == Screen::Tasks,
+            Screen::Tasks,
+        ))
+        .child(nav(
+            &kit,
+            "Traces",
+            "nav-traces",
+            state.screen == Screen::Traces,
+            Screen::Traces,
+        ))
+        .child(nav(
+            &kit,
+            "Settings",
+            "nav-settings",
+            state.screen == Screen::Settings,
+            Screen::Settings,
+        ))
+        .child(spacer())
+        .child(
+            Button::new("New agent")
+                .on_press(|state: &mut State| actions::new_agent(state))
+                .build(&kit)
+                .key("new-agent"),
+        );
+
+    let page = match state.screen {
+        Screen::Workspace => workspace::page(state, &kit),
+        Screen::Projects => projects::page(state, &kit),
+        Screen::Skills => lists::skills(state, &kit),
+        Screen::Memory => lists::memory(state, &kit),
+        Screen::Notes => lists::notes(state, &kit),
+        Screen::Tasks => lists::tasks(state, &kit),
+        Screen::Traces => traces::page(state, &kit),
+        Screen::Settings => settings::page(state, &kit),
+    };
+
+    let content = col()
+        .key("content")
+        .w_full()
+        .h_full()
+        .fill(kit.c.layer_01)
+        .child(page);
+
+    let body = row()
+        .key("body")
+        .w_full()
+        .grow(1.0)
+        .child(sidebar)
+        .child(el().w(1.0).h_full().fill(kit.c.border_muted))
+        .child(content);
+
+    col()
+        .w_full()
+        .h_full()
+        .pt(top)
+        .pr(right)
+        .pb(bottom_pad)
+        .pl(left)
+        .fill(kit.c.bg_base)
+        .child(title_strip)
+        .child(toolbar)
+        .child(el().w_full().h(1.0).fill(kit.c.border_muted))
+        .child(body)
+}
+
+fn nav(kit: &Kit, label: &'static str, key: &'static str, selected: bool, screen: Screen) -> El {
+    let bg = if selected {
+        kit.c.layer_01
+    } else {
+        kit.c.bg_base.alpha(0.0)
+    };
+    row()
+        .key(key)
+        .w_full()
+        .h(32.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(RADIUS)
+        .fill(bg)
+        .motion(SPRING)
+        .on_press(move |state: &mut State| actions::go(state, screen))
+        .child(el().size(8.0, 8.0).radius(4.0).fill(if selected {
+            kit.c.bg_accent
+        } else {
+            kit.c.border_base
+        }))
+        .child(
+            text(label)
+                .font(if selected { FONT_UI_SEMIBOLD } else { FONT_UI })
+                .color(if selected {
+                    kit.c.text_base
+                } else {
+                    kit.c.text_muted
+                }),
+        )
+}
+
+pub fn page(kit: &Kit, key: &'static str, body: El) -> El {
+    let _ = kit;
+    col()
+        .key(key)
+        .w_full()
+        .h_full()
+        .padding(16.0)
+        .gap(12.0)
+        .child(body)
+}
+
+pub fn section_title(kit: &Kit, label: &str) -> El {
+    text(label.to_string()).font(FONT_MD).color(kit.c.text_base)
+}
+
+pub fn muted(kit: &Kit, label: &str) -> El {
+    text(label.to_string())
+        .font(FONT_UI)
+        .color(kit.c.text_muted)
+        .wrap()
+}
