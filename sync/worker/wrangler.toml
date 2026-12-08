@@ -1,0 +1,6 @@
+name = "runemate-sync"
+main = "src/worker.js"
+compatibility_date = "2024-09-23"
+
+[vars]
+# Set SYNC_BEARER as a secret: wrangler secret put SYNC_BEARER

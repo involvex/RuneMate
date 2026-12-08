@@ -36,7 +36,17 @@ pub fn select_agent(state: &mut State, id: &str) {
     let mut settings = state.world.settings.clone();
     settings.active_agent_id = id.to_string();
     settings.telegram_agent_id = id.to_string();
+    let agent = state
+        .world
+        .agents
+        .iter()
+        .find(|agent| agent.id == id)
+        .cloned();
     commit_settings(state, settings);
+    if let Some(agent) = agent {
+        state.agent_base = TextEdit::new(agent.provider_base);
+        state.agent_model = TextEdit::new(agent.model);
+    }
 }
 
 pub fn select_thread(state: &mut State, id: &str) {
@@ -355,12 +365,24 @@ pub fn finish_git(
 
 pub fn run_command(state: &mut State) {
     if !native_desktop() {
-        state.command_out = "The command runner is part of the desktop app.".into();
+        state.command_out = "The terminal session is part of the desktop app.".into();
         return;
     }
     let line = state.command.text.clone();
-    state.status = "Running command".into();
+    state.status = "Terminal".into();
     if !workers::enqueue(Job::Command { line }) {
+        state.error = native_only();
+    } else {
+        state.command = TextEdit::new("");
+    }
+}
+
+pub fn stop_terminal(state: &mut State) {
+    if !native_desktop() {
+        state.error = "The terminal session is part of the desktop app.".into();
+        return;
+    }
+    if !workers::enqueue(Job::TerminalStop) {
         state.error = native_only();
     }
 }
@@ -371,6 +393,110 @@ pub fn finish_command(state: &mut State, output: Result<String, String>) {
         Err(error) => error,
     };
     state.status = "Ready".into();
+}
+
+pub fn push_bundle_backup(state: &mut State, mega: bool) {
+    remember_settings(state);
+    let text = if state.bundle.text.trim().is_empty() {
+        match export_bundle(&state.log, &state.secrets.sync_passphrase) {
+            Ok(text) => {
+                state.bundle = TextEdit::new(text.clone());
+                text
+            }
+            Err(error) => {
+                state.error = error;
+                return;
+            }
+        }
+    } else {
+        state.bundle.text.clone()
+    };
+    let target = if mega {
+        runemate_core::BackupTarget::Mega
+    } else {
+        runemate_core::BackupTarget::Gws
+    };
+    if !workers::enqueue(Job::BackupPush { target, text }) {
+        state.error = native_only();
+    } else {
+        state.status = format!("Backing up with {}", target.label());
+    }
+}
+
+pub fn pull_bundle_backup(state: &mut State, mega: bool) {
+    remember_settings(state);
+    let target = if mega {
+        runemate_core::BackupTarget::Mega
+    } else {
+        runemate_core::BackupTarget::Gws
+    };
+    if !workers::enqueue(Job::BackupPull { target }) {
+        state.error = native_only();
+    } else {
+        state.status = format!("Restoring with {}", target.label());
+    }
+}
+
+pub fn finish_backup(state: &mut State, result: Result<String, String>, pulled: Option<String>) {
+    match result {
+        Ok(message) => {
+            state.status = message;
+            if let Some(text) = pulled {
+                state.bundle = TextEdit::new(text);
+            }
+        }
+        Err(error) => state.error = error,
+    }
+}
+
+pub fn link_whatsapp(state: &mut State) {
+    if !native_desktop() {
+        state.error = "WhatsApp linking runs on the desktop app.".into();
+        return;
+    }
+    match runemate_core::begin_link() {
+        Ok(session) => {
+            state.whatsapp_qr = session.qr;
+            state.whatsapp_notice = session.notice;
+            state.status = "Scan the WhatsApp QR / pairing code".into();
+        }
+        Err(error) => state.error = error,
+    }
+}
+
+pub fn confirm_whatsapp(state: &mut State) {
+    match runemate_core::confirm_linked() {
+        Ok(session) => {
+            state.whatsapp_qr = session.qr;
+            state.whatsapp_notice = session.notice;
+            state.status = "WhatsApp linked".into();
+        }
+        Err(error) => state.error = error,
+    }
+}
+
+pub fn unlink_whatsapp_action(state: &mut State) {
+    match runemate_core::unlink_whatsapp() {
+        Ok(()) => {
+            state.whatsapp_qr.clear();
+            state.whatsapp_notice = "WhatsApp unlinked.".into();
+            state.status = "WhatsApp unlinked".into();
+        }
+        Err(error) => state.error = error,
+    }
+}
+
+pub fn set_agent_provider(state: &mut State) {
+    let Some(agent) = active_agent(state).cloned() else {
+        state.error = "Select an agent first".into();
+        return;
+    };
+    let mut next = agent;
+    next.provider_base = state.agent_base.text.trim().to_string();
+    next.model = state.agent_model.text.trim().to_string();
+    state.log.append(runemate_core::AGENT, to_json(&next));
+    state.status = "Agent provider saved".into();
+    refresh(state);
 }
 
 pub fn list_mcp(state: &mut State) {
@@ -531,6 +657,7 @@ pub fn new_agent(state: &mut State) {
             name: "New agent".into(),
             system: "You are a focused helper inside RuneMate.".into(),
             model: String::new(),
+            provider_base: String::new(),
             skill_ids: Vec::new(),
             memory_scope: "all".into(),
         }),
@@ -550,27 +677,45 @@ pub fn record_telegram(
     offset: i64,
 ) {
     let thread = state.world.settings.active_thread_id.clone();
-    push_message(
+    record_channel(
         state,
         &thread,
+        &format!("Telegram {chat_id}"),
+        &inbound,
+        &reply,
+    );
+    state.log.telegram_offset = offset;
+    persist(state);
+}
+
+pub fn record_channel(
+    state: &mut State,
+    thread: &str,
+    source: &str,
+    inbound: &str,
+    reply: &str,
+) {
+    push_message(
+        state,
+        thread,
         "user",
-        &format!("Telegram {chat_id}: {inbound}"),
+        &format!("{source}: {inbound}"),
     );
     if !reply.is_empty() {
-        push_message(state, &thread, "assistant", &reply);
+        push_message(state, thread, "assistant", reply);
     }
-    state.log.telegram_offset = offset;
-    push_trace(state, &thread, "telegram", &inbound, "info");
+    push_trace(state, thread, source, inbound, "info");
     refresh(state);
 }
 
 fn dispatch_chat(state: &mut State, messages: Vec<ChatMessage>, thread_id: String, summary: bool) {
     let request = ChatRequest {
-        base_url: state.provider_base.text.trim().to_string(),
+        base_url: provider_base(state),
         api_key: state.api_key.text.trim().to_string(),
         model: model_name(state),
         messages,
         tools: state.mcp_tools.clone(),
+        litert_model_path: state.world.settings.litert_model_path.clone(),
     };
     state.busy = true;
     state.error.clear();
@@ -592,12 +737,27 @@ fn dispatch_chat(state: &mut State, messages: Vec<ChatMessage>, thread_id: Strin
     }
 }
 
-fn model_name(state: &State) -> String {
-    let agent_model = state
+fn active_agent<'a>(state: &'a State) -> Option<&'a runemate_core::Agent> {
+    state
         .world
         .agents
         .iter()
         .find(|agent| agent.id == state.world.settings.active_agent_id)
+}
+
+fn provider_base(state: &State) -> String {
+    let agent_base = active_agent(state)
+        .map(|agent| agent.provider_base.clone())
+        .unwrap_or_default();
+    if !agent_base.trim().is_empty() {
+        agent_base
+    } else {
+        state.provider_base.text.trim().to_string()
+    }
+}
+
+fn model_name(state: &State) -> String {
+    let agent_model = active_agent(state)
         .map(|agent| agent.model.clone())
         .unwrap_or_default();
     if !agent_model.trim().is_empty() {
@@ -662,6 +822,7 @@ fn draft_settings(state: &State) -> runemate_core::Settings {
     settings.device_name = state.device_name.text.trim().to_string();
     settings.provider_base = state.provider_base.text.trim().to_string();
     settings.provider_model = state.provider_model.text.trim().to_string();
+    settings.litert_model_path = state.litert_model_path.text.trim().to_string();
     settings.sync_url = state.sync_url.text.trim().to_string();
     settings.mcp_command = state.mcp_command.text.trim().to_string();
     settings

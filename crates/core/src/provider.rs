@@ -52,6 +52,8 @@ pub struct ChatRequest {
     pub model: String,
     pub messages: Vec<ChatMessage>,
     pub tools: Vec<McpTool>,
+    /// Used when `base_url` is a LiteRT marker. Never logged as an event.
+    pub litert_model_path: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -309,6 +311,7 @@ pub fn post_chat(request: &ChatRequest) -> Result<Completion, String> {
 }
 
 /// Like [`post_chat`], calling `on_text` with the text assembled so far as SSE arrives.
+/// Routes `litert://` bases through the on-device LiteRT path.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn post_chat_with(
     request: &ChatRequest,
@@ -320,6 +323,14 @@ pub fn post_chat_with(
     }
     if request.model.is_empty() {
         return Err("set a model name".into());
+    }
+    if crate::litert::is_litert_base(base) {
+        let model_path = if request.litert_model_path.trim().is_empty() {
+            std::env::var("RUNEMATE_LITERT_MODEL").unwrap_or_default()
+        } else {
+            request.litert_model_path.clone()
+        };
+        return crate::litert::complete(request, &model_path, on_text);
     }
     let url = format!("{base}/chat/completions");
     let mut body = messages_json(&request.messages, &request.tools);

@@ -1,22 +1,28 @@
 //! Background work for native hosts. The view only enqueues jobs.
 
-use std::sync::{Mutex, OnceLock};
-
 use crate::State;
+
+use runemate_core::BackupTarget;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Mutex, OnceLock};
 
 #[cfg(not(target_arch = "wasm32"))]
 use rune::AppHandle;
 #[cfg(not(target_arch = "wasm32"))]
 use runemate_core::{
-    ChatRequest, call_tool, diff_file, fetch_text, git_status, list_tools, poll_once,
-    post_chat_with, run_command, run_turn, send_message, sync_http,
+    ChatRequest, call_tool, diff_file, fetch_text, git_status, list_tools, poll_inbox, poll_once,
+    poll_output, post_chat_with, pull_bundle, push_bundle, run_turn, send_message, send_whatsapp,
+    start_session, stop_session, sync_http, write_line,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::actions;
 
+#[cfg(not(target_arch = "wasm32"))]
 static JOBS: OnceLock<std::sync::mpsc::Sender<Job>> = OnceLock::new();
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 struct Snap {
     token: String,
@@ -24,18 +30,26 @@ struct Snap {
     base: String,
     model: String,
     api_key: String,
+    litert_model_path: String,
     agent_ready: bool,
+    whatsapp: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 static SNAP: Mutex<Snap> = Mutex::new(Snap {
     token: String::new(),
     offset: 0,
     base: String::new(),
     model: String::new(),
     api_key: String::new(),
+    litert_model_path: String::new(),
     agent_ready: false,
+    whatsapp: false,
 });
 
+/// Built on every target so a failed enqueue can show the desktop-only error.
+/// Only the native `run_job` reads the fields; wasm drops the job in `enqueue`.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub enum Job {
     Chat {
         request: runemate_core::ChatRequest,
@@ -53,6 +67,7 @@ pub enum Job {
     Command {
         line: String,
     },
+    TerminalStop,
     McpList {
         command: String,
     },
@@ -67,21 +82,50 @@ pub enum Job {
         bearer: String,
         url: String,
     },
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    BackupPush {
+        target: BackupTarget,
+        text: String,
+    },
+    BackupPull {
+        target: BackupTarget,
+    },
     TelegramPoll,
+    WhatsAppPoll,
 }
 
 pub fn publish(state: &State) {
-    let snap = Snap {
-        token: state.secrets.telegram_token.clone(),
-        offset: state.log.telegram_offset,
-        base: state.world.settings.provider_base.clone(),
-        model: state.world.settings.provider_model.clone(),
-        api_key: state.secrets.api_key.clone(),
-        agent_ready: !state.world.settings.active_agent_id.is_empty(),
-    };
-    if let Ok(mut slot) = SNAP.lock() {
-        *slot = snap;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = state;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let agent = state
+            .world
+            .agents
+            .iter()
+            .find(|agent| agent.id == state.world.settings.active_agent_id);
+        let base = agent
+            .map(|agent| agent.provider_base.clone())
+            .filter(|base| !base.trim().is_empty())
+            .unwrap_or_else(|| state.world.settings.provider_base.clone());
+        let model = agent
+            .map(|agent| agent.model.clone())
+            .filter(|model| !model.trim().is_empty())
+            .unwrap_or_else(|| state.world.settings.provider_model.clone());
+        let snap = Snap {
+            token: state.secrets.telegram_token.clone(),
+            offset: state.log.telegram_offset,
+            base,
+            model,
+            api_key: state.secrets.api_key.clone(),
+            litert_model_path: state.world.settings.litert_model_path.clone(),
+            agent_ready: !state.world.settings.active_agent_id.is_empty(),
+            whatsapp: runemate_core::load_session().linked,
+        };
+        if let Ok(mut slot) = SNAP.lock() {
+            *slot = snap;
+        }
     }
 }
 
@@ -101,10 +145,20 @@ pub fn spawn(handle: AppHandle<State>) {
     let _ = JOBS.set(tx);
     std::thread::spawn(move || {
         loop {
-            match rx.recv_timeout(std::time::Duration::from_secs(4)) {
+            match rx.recv_timeout(std::time::Duration::from_secs(2)) {
                 Ok(job) => run_job(&handle, job),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    run_job(&handle, Job::TelegramPoll)
+                    run_job(&handle, Job::TelegramPoll);
+                    run_job(&handle, Job::WhatsAppPoll);
+                    let out = poll_output();
+                    if !out.is_empty() {
+                        let text = out.clone();
+                        handle.update(move |state, _| {
+                            if state.command_out != text {
+                                state.command_out = text;
+                            }
+                        });
+                    }
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
@@ -141,7 +195,16 @@ fn run_job(handle: &AppHandle<State>, job: Job) {
             handle.update(move |state, _| actions::finish_git(state, status, diff));
         }
         Job::Command { line } => {
-            let output = run_command(&line);
+            let output = start_session()
+                .and_then(|_| write_line(&line))
+                .map(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    poll_output()
+                });
+            handle.update(move |state, _| actions::finish_command(state, output));
+        }
+        Job::TerminalStop => {
+            let output = stop_session().map(|_| poll_output());
             handle.update(move |state, _| actions::finish_command(state, output));
         }
         Job::McpList { command } => {
@@ -165,7 +228,19 @@ fn run_job(handle: &AppHandle<State>, job: Job) {
             let result = sync_http(&mut log, &passphrase, &bearer, &url).map(|_| log);
             handle.update(move |state, _| actions::finish_sync(state, result));
         }
+        Job::BackupPush { target, text } => {
+            let result = push_bundle(target, &text);
+            handle.update(move |state, _| actions::finish_backup(state, result, None));
+        }
+        Job::BackupPull { target } => {
+            let result = pull_bundle(target);
+            handle.update(move |state, _| match result {
+                Ok(text) => actions::finish_backup(state, Ok("Bundle restored".into()), Some(text)),
+                Err(error) => actions::finish_backup(state, Err(error), None),
+            });
+        }
         Job::TelegramPoll => poll_telegram(handle),
+        Job::WhatsAppPoll => poll_whatsapp(handle),
     }
 }
 
@@ -225,7 +300,9 @@ fn poll_telegram(handle: &AppHandle<State>) {
         base: String::new(),
         model: String::new(),
         api_key: String::new(),
+        litert_model_path: String::new(),
         agent_ready: false,
+        whatsapp: false,
     });
     if snap.token.is_empty() || !snap.agent_ready || snap.base.is_empty() || snap.model.is_empty() {
         return;
@@ -253,6 +330,7 @@ fn poll_telegram(handle: &AppHandle<State>) {
                 runemate_core::ChatMessage::user(inbound.clone()),
             ],
             tools: Vec::new(),
+            litert_model_path: snap.litert_model_path.clone(),
         };
         match post_chat_with(&request, |_| {}) {
             Ok(done) => {
@@ -264,6 +342,65 @@ fn poll_telegram(handle: &AppHandle<State>) {
                     offset = next;
                     handle.update(move |state, _| {
                         actions::record_telegram(state, chat_id, inbound, text, next);
+                    });
+                }
+            }
+            Err(error) => {
+                handle.update(move |state, _| state.error = error);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_whatsapp(handle: &AppHandle<State>) {
+    let snap = SNAP.lock().ok().map(|snap| snap.clone()).unwrap_or(Snap {
+        token: String::new(),
+        offset: 0,
+        base: String::new(),
+        model: String::new(),
+        api_key: String::new(),
+        litert_model_path: String::new(),
+        agent_ready: false,
+        whatsapp: false,
+    });
+    if !snap.whatsapp || !snap.agent_ready || snap.base.is_empty() || snap.model.is_empty() {
+        return;
+    }
+    let Ok(items) = poll_inbox() else {
+        return;
+    };
+    for item in items {
+        let request = ChatRequest {
+            base_url: snap.base.clone(),
+            api_key: snap.api_key.clone(),
+            model: snap.model.clone(),
+            messages: vec![
+                runemate_core::ChatMessage::system(
+                    "You are Mate. Reply briefly to this WhatsApp message.",
+                ),
+                runemate_core::ChatMessage::user(item.text.clone()),
+            ],
+            tools: Vec::new(),
+            litert_model_path: snap.litert_model_path.clone(),
+        };
+        match post_chat_with(&request, |_| {}) {
+            Ok(done) => {
+                let text = done.text;
+                if let Err(error) = send_whatsapp(&item.chat_id, &text) {
+                    handle.update(move |state, _| state.error = error);
+                } else {
+                    let chat_id = item.chat_id.clone();
+                    let inbound = item.text.clone();
+                    handle.update(move |state, _| {
+                        let thread = state.world.settings.active_thread_id.clone();
+                        actions::record_channel(
+                            state,
+                            &thread,
+                            &format!("WhatsApp {chat_id}"),
+                            &inbound,
+                            &text,
+                        );
                     });
                 }
             }

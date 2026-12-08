@@ -4081,6 +4081,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sync-host"
+version = "0.1.0"
+dependencies = [
+ "runemate-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "synstructure"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

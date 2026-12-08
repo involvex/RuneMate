@@ -134,11 +134,10 @@ fn run_android(abi: &str, release: bool) -> Result<(), String> {
     run_cmd(&mut cargo)?;
 
     let so_name = format!("lib{LIB_STEM}.so");
-    let so_path = root
-        .join("target")
-        .join(target)
-        .join(profile)
-        .join(&so_name);
+    let cargo_target = env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let so_path = cargo_target.join(target).join(profile).join(&so_name);
     if !so_path.is_file() {
         return Err(format!(
             "expected shared library missing: {}",
@@ -146,7 +145,7 @@ fn run_android(abi: &str, release: bool) -> Result<(), String> {
         ));
     }
 
-    let out = root.join("target/android/app").join(abi);
+    let out = cargo_target.join("android/app").join(abi);
     let _ = fs::remove_dir_all(&out);
     fs::create_dir_all(out.join(format!("apk/lib/{abi}"))).map_err(io_err)?;
     fs::create_dir_all(out.join("dex")).map_err(io_err)?;

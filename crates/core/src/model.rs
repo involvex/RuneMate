@@ -29,6 +29,9 @@ pub struct Agent {
     pub name: String,
     pub system: String,
     pub model: String,
+    /// Empty means the global Settings provider_base.
+    #[serde(default)]
+    pub provider_base: String,
     pub skill_ids: Vec<String>,
     pub memory_scope: String,
 }
@@ -104,6 +107,9 @@ pub struct Settings {
     pub provider_preset: String,
     pub provider_base: String,
     pub provider_model: String,
+    /// On-disk LiteRT model path. Not a secret and never written as an event payload of its own.
+    #[serde(default)]
+    pub litert_model_path: String,
     pub sync_url: String,
     pub telegram_agent_id: String,
     pub mcp_command: String,
@@ -127,6 +133,7 @@ impl Settings {
             provider_preset: "ollama".into(),
             provider_base: base.into(),
             provider_model: model.into(),
+            litert_model_path: String::new(),
             sync_url: String::new(),
             telegram_agent_id: agent_id.into(),
             mcp_command: String::new(),
@@ -147,6 +154,7 @@ pub fn preset(name: &str) -> (&'static str, &'static str) {
         "openrouter" => ("https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
         "ollama" => ("http://127.0.0.1:11434/v1", "llama3.2"),
         "lmstudio" => ("http://127.0.0.1:1234/v1", "local-model"),
+        "litert" => ("litert://local", "on-device"),
         _ => ("", ""),
     }
 }

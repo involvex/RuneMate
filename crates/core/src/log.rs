@@ -36,6 +36,7 @@ impl Log {
             name: "Mate".into(),
             system: crate::model::mate_system(),
             model: String::new(),
+            provider_base: String::new(),
             skill_ids: Vec::new(),
             memory_scope: "all".into(),
         };
