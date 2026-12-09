@@ -1,33 +1,36 @@
 # RuneMate
 
-RuneMate is a local-first personal agent harness. The same Rust UI runs on desktop (Linux, Windows, macOS), Android, and the web. Agents, skills, memory, notes, and tasks live in an append-only event log on the device. A provider is any OpenAI-compatible HTTP endpoint, including Ollama and LM Studio on your own machine.
+RuneMate is a local-first personal agent harness. The same Rust UI runs on desktop (Linux, Windows, macOS), Android, and the web. Agents, skills, memory, notes, and tasks live in an append-only event log on the device. A provider is any OpenAI-compatible HTTP endpoint, including Ollama and LM Studio, or an on-device LiteRT model.
 
 ## What you can do
 
-- Talk to one or more named agents. Each agent has a system prompt, attached skills, and a memory scope.
+- Talk to one or more named agents. Each agent has a system prompt, optional provider base URL, attached skills, and a memory scope.
 - Keep skills in the app, or import `owner/repo/path` from GitHub.
 - Write markdown notes. Fenced code uses rune-kit syntax highlighting.
 - Track tasks and ask the selected agent for a daily summary.
 - Watch a trace of model rounds and tool calls.
 - Point a project at a folder. On desktop, RuneMate reads `git status` and shows the first changed file in a diff view.
-- Run one shell command at a time from the Traces page. It stops after 8 seconds. It is not a full terminal.
+- Run an interactive shell session from the Traces page (desktop). Output streams until you stop it.
 - Save an MCP stdio command, list its tools, and call one. A chat turn can also call those tools, up to four model rounds.
-- Sync the event log to any endpoint that speaks the HTTP contract below, or export an encrypted bundle and copy it yourself.
+- Sync the event log to any endpoint that speaks the HTTP contract below, or export an encrypted bundle and copy it yourself (megacmd / gws helpers included).
 - Connect a Telegram bot token. Inbound text is answered by the selected agent through the official Bot API.
+- Link a personal WhatsApp Web session on desktop (own number, not Business). Session files stay next to `secrets.json`. Optional bridge: `node tools/whatsapp_bridge.mjs` with `@whiskeysockets/baileys`.
 
 The window follows the system light and dark appearance through the OpenCode theme.
 
-## What this build does not include
+## Providers
 
-- A personal WhatsApp Web session. The channel seam is the Telegram bot. WhatsApp Web for a personal number is an unofficial client and is not implemented.
-- On-device LiteRT. Use an OpenAI-compatible server on the machine instead.
-- A deployed Cloudflare Worker, Tailscale, or MyFritz box. The sync client accepts whatever base URL those can expose.
-- Megacmd or Google Workspace clients. The encrypted bundle is the file those tools can copy.
-- A VT100 terminal.
+Presets: Ollama, LM Studio, OpenAI, OpenRouter, LiteRT.
+
+LiteRT uses `litert://local` as the base URL and the model path from Settings. Weights stay on disk. Prefer `tools/.venv` with `ai-edge-litert` (see [`tools/README.md`](tools/README.md)). The app auto-discovers [`tools/litert_runner.py`](tools/litert_runner.py). Override with `RUNEMATE_LITERT`. `tools/fixtures/mnist.tflite` is a smoke model that runs on-device through LiteRT.
+
+Each agent can override the global base URL and model. Empty agent fields inherit Settings. That is how one agent stays on Ollama while another points at a remote OpenAI-compatible endpoint.
 
 ## Keys
 
 Provider API keys, the sync passphrase, the sync bearer, and the Telegram token are written to `secrets.json` next to `log.json`. They are not events, so they are not sealed into a bundle and they are not uploaded.
+
+WhatsApp session state is `whatsapp.session.json` in the same directory.
 
 Default directory:
 
@@ -44,6 +47,23 @@ The cursor is a server sequence. Each item is an event id, device id, and lampor
 
 Offline, unsent events stay in an outbox and go out on the next successful sync. Export bundle writes the same ciphertext to the clipboard field on the Settings page.
 
+### Local sync-host
+
+```sh
+cargo run -p sync-host
+# optional: RUNEMATE_SYNC_BIND=0.0.0.0:8787 RUNEMATE_SYNC_BEARER=secret
+```
+
+Reach that process over Tailscale or MyFritz. Point Settings → Sync URL at `http://<host>:8787`.
+
+### Cloudflare Worker
+
+See [sync/worker](sync/worker). Same routes. Do not deploy unless you choose to.
+
+### Bundle backup
+
+Settings → Bundle backup runs `mega-put` / `mega-get` or `gws drive files upload|download` when those CLIs are on `PATH`. Account credentials stay with those tools / `secrets.json`, never in the event log.
+
 ## Develop
 
 Rust 1.85 or newer (edition 2024). This repo pins `rune`, `rune-kit`, `rune-theme-opencode`, and every `[patch.crates-io]` crate to one `dev` revision. Move those revisions together.
@@ -51,6 +71,7 @@ Rust 1.85 or newer (edition 2024). This repo pins `rune`, `rune-kit`, `rune-them
 ```sh
 cargo test -p runemate-core
 cargo test -p app
+cargo test -p sync-host
 rune check
 rune dev
 ```
@@ -71,7 +92,7 @@ The native binary is `runemate`, built from the `desktop` package. Use the MSVC 
 
 The manifest uses `Theme.DeviceDefault.NoActionBar`, `adjustNothing`, `dev.rune.RuneActivity` (`singleTask`), `dev.rune.lib_name` = `runemate`, and clipboard authority `dev.involvex.runemate.rune.clipboard`.
 
-Prerequisites: `ANDROID_HOME` (platforms, build-tools), the NDK, `kotlinc`, `keytool`, and `rustup target add aarch64-linux-android x86_64-linux-android`.
+Prerequisites: `ANDROID_HOME` (platforms, build-tools), the NDK, `kotlinc` on `PATH`, `keytool`, and `rustup target add aarch64-linux-android x86_64-linux-android`. The xtask reads `CARGO_TARGET_DIR` when set.
 
 Build a debug APK. This repo does not install or launch it:
 
@@ -80,9 +101,9 @@ cargo xtask android --abi arm64-v8a
 # or: cargo xtask android --abi x86_64
 ```
 
-Run the printed `adb install` and `am start` commands yourself.
+`cargo xtask android` resolves `kotlinc` from `PATH`, `RUNEMATE_KOTLINC`, or `%LOCALAPPDATA%\kotlin\kotlinc\bin`. Run the printed `adb install` and `am start` commands yourself after a successful APK build.
 
-Git status, the command runner, and MCP stdio are desktop-only. The Android UI says so.
+Git status, the interactive terminal, MCP stdio, Telegram polling, and WhatsApp linking are desktop-only. The Android UI says so where it matters.
 
 ### Web
 
@@ -95,14 +116,16 @@ wasm-bindgen --target web --out-dir web/pkg \
 python3 -m http.server 4173 --directory web
 ```
 
-Open the printed local URL. Git, MCP stdio, the command runner, and Telegram polling stay on the desktop app. The web build still shows the same shell and can edit the in-memory log for the session.
+Open the printed local URL. Git, MCP stdio, the terminal, Telegram, and WhatsApp stay on the desktop app. The web build still shows the same shell and can edit the in-memory log for the session.
 
 ## Layout
 
-- `crates/core` (package `runemate-core`) — event log, crypto, sync, provider, git parser, MCP, Telegram
+- `crates/core` (package `runemate-core`) — event log, crypto, sync, provider, LiteRT path, git parser, MCP, Telegram, WhatsApp, backup helpers
 - `crates/app` — shared UI
 - `crates/desktop` — native binary and background workers
+- `crates/sync-host` — ciphertext HTTP host
 - `crates/web` — wasm host
+- `sync/worker` — Cloudflare Worker
 - `mobile/android` — manifest
 - `xtask` — APK packager (fetches Rune's Kotlin host; it is not vendored)
 - `.agents/skills` — Rune UI skills for agents working in this repo

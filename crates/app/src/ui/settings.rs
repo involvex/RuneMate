@@ -1,4 +1,4 @@
-//! Provider, sync, Telegram, MCP, and widget switches.
+//! Provider, sync, Telegram, WhatsApp, MCP, and widget switches.
 
 use rune::{El, col, row};
 use rune_kit::{Button, Kit, Switch, TextArea, TextInput};
@@ -25,6 +25,25 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .width(None)
         .on_edit(|state: &mut State| &mut state.provider_model)
         .build(kit);
+    let litert = TextInput::new(&state.litert_model_path)
+        .label("LiteRT model path")
+        .placeholder("C:\\models\\mate.tflite")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.litert_model_path)
+        .build(kit)
+        .key("litert-path");
+    let agent_base = TextInput::new(&state.agent_base)
+        .label("Active agent base URL (empty = global)")
+        .placeholder("https://api.openai.com/v1 or litert://local")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.agent_base)
+        .build(kit)
+        .key("agent-base");
+    let agent_model = TextInput::new(&state.agent_model)
+        .label("Active agent model (empty = global)")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.agent_model)
+        .build(kit);
     let key = TextInput::new(&state.api_key)
         .label("API key")
         .placeholder("Leave empty for a local server")
@@ -35,11 +54,12 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .gap(8.0)
         .child(preset(kit, "Ollama", "ollama"))
         .child(preset(kit, "LM Studio", "lmstudio"))
+        .child(preset(kit, "LiteRT", "litert"))
         .child(preset(kit, "OpenAI", "openai"))
         .child(preset(kit, "OpenRouter", "openrouter"));
     let sync_url = TextInput::new(&state.sync_url)
         .label("Sync URL")
-        .placeholder("https://sync.example/v1 or a Tailscale address")
+        .placeholder("http://127.0.0.1:8787 or a Tailscale address")
         .width(None)
         .on_edit(|state: &mut State| &mut state.sync_url)
         .build(kit);
@@ -55,7 +75,7 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .build(kit);
     let telegram = TextInput::new(&state.telegram_token)
         .label("Telegram bot token")
-        .placeholder("From BotFather. Personal WhatsApp is not connected.")
+        .placeholder("From BotFather")
         .width(None)
         .on_edit(|state: &mut State| &mut state.telegram_token)
         .build(kit);
@@ -83,6 +103,10 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .on_press(|state: &mut State| actions::save_settings(state))
         .build(kit)
         .key("save-settings");
+    let save_agent = Button::new("Save agent provider")
+        .on_press(|state: &mut State| actions::set_agent_provider(state))
+        .build(kit)
+        .key("save-agent-provider");
     let sync = Button::new("Sync now")
         .on_press(|state: &mut State| actions::sync_now(state))
         .build(kit)
@@ -95,10 +119,32 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .on_press(|state: &mut State| actions::import_now(state))
         .build(kit)
         .key("import-bundle");
+    let mega_push = Button::new("mega-put")
+        .on_press(|state: &mut State| actions::push_bundle_backup(state, true))
+        .build(kit);
+    let mega_pull = Button::new("mega-get")
+        .on_press(|state: &mut State| actions::pull_bundle_backup(state, true))
+        .build(kit);
+    let gws_push = Button::new("gws upload")
+        .on_press(|state: &mut State| actions::push_bundle_backup(state, false))
+        .build(kit);
+    let gws_pull = Button::new("gws download")
+        .on_press(|state: &mut State| actions::pull_bundle_backup(state, false))
+        .build(kit);
     let list = Button::new("List MCP tools")
         .on_press(|state: &mut State| actions::list_mcp(state))
         .build(kit)
         .key("list-mcp");
+    let wa_link = Button::new("Link WhatsApp")
+        .on_press(|state: &mut State| actions::link_whatsapp(state))
+        .build(kit)
+        .key("wa-link");
+    let wa_confirm = Button::new("Confirm linked")
+        .on_press(|state: &mut State| actions::confirm_whatsapp(state))
+        .build(kit);
+    let wa_unlink = Button::new("Unlink WhatsApp")
+        .on_press(|state: &mut State| actions::unlink_whatsapp_action(state))
+        .build(kit);
 
     let mut tools = col().w_full().gap(4.0);
     if state.mcp_tools.is_empty() {
@@ -135,6 +181,12 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .on_toggle(|state: &mut State| actions::toggle_widget(state, Widget::Agent))
         .build(kit);
 
+    let wa_qr = if state.whatsapp_qr.is_empty() {
+        "Not linked.".to_string()
+    } else {
+        state.whatsapp_qr.clone()
+    };
+
     chrome::page(
         kit,
         "settings",
@@ -151,7 +203,16 @@ pub fn page(state: &State, kit: &Kit) -> El {
             .child(presets)
             .child(base)
             .child(model)
+            .child(litert)
             .child(key)
+            .child(chrome::section_title(kit, "Active agent"))
+            .child(chrome::muted(
+                kit,
+                "Override the global provider for the selected agent. Empty fields inherit Settings.",
+            ))
+            .child(agent_base)
+            .child(agent_model)
+            .child(save_agent)
             .child(chrome::section_title(kit, "Widgets"))
             .child(tasks)
             .child(summary)
@@ -160,19 +221,40 @@ pub fn page(state: &State, kit: &Kit) -> El {
             .child(chrome::section_title(kit, "Offline sync"))
             .child(chrome::muted(
                 kit,
-                "Point the URL at your own endpoint: a Cloudflare Worker, a Tailscale address, or a MyFritz host. POST and GET /v1/events.",
+                "Run `cargo run -p sync-host` on a Tailscale or MyFritz machine, or the Worker under sync/worker. Client posts and gets /v1/events.",
             ))
             .child(sync_url)
             .child(bearer)
             .child(passphrase)
             .child(row().gap(8.0).child(sync).child(export).child(import))
             .child(bundle)
+            .child(chrome::section_title(kit, "Bundle backup"))
+            .child(chrome::muted(
+                kit,
+                "Copies the encrypted bundle with megacmd or gws when those CLIs are on PATH.",
+            ))
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(mega_push)
+                    .child(mega_pull)
+                    .child(gws_push)
+                    .child(gws_pull),
+            )
             .child(chrome::section_title(kit, "Telegram"))
             .child(chrome::muted(
                 kit,
-                "Official Bot API only. A personal WhatsApp Web session is not part of this build.",
+                "Official Bot API. Inbound text is answered by the selected agent.",
             ))
             .child(telegram)
+            .child(chrome::section_title(kit, "WhatsApp"))
+            .child(chrome::muted(
+                kit,
+                "Personal WhatsApp Web (own number, not Business). Unofficial; can violate WhatsApp terms and risk a ban. Session stays next to secrets.json.",
+            ))
+            .child(chrome::muted(kit, &wa_qr).key("wa-qr"))
+            .child(chrome::muted(kit, &state.whatsapp_notice))
+            .child(row().gap(8.0).child(wa_link).child(wa_confirm).child(wa_unlink))
             .child(chrome::section_title(kit, "MCP"))
             .child(mcp)
             .child(args)

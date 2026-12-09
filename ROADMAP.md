@@ -1,0 +1,30 @@
+# Roadmap
+
+## Now
+
+- [ ] (empty — next session: live WhatsApp QR on a personal device if desired)
+
+## Later
+
+- [ ] Optional ConPTY / Unix PTY upgrade for richer terminal escape handling
+- [ ] Generative LLM .tflite tokenizer path beyond numeric / string LiteRT graphs
+
+## Done
+
+- [x] Shared Rune shell for desktop, Android, and web (`runemate` binary)
+- [x] Append-only event log for agents, threads, skills, memory, notes, tasks, projects, traces
+- [x] OpenAI-compatible chat (Ollama / LM Studio presets) with a 4-round tool loop
+- [x] Skills in-app and GitHub `owner/repo/path` import
+- [x] Desktop git status + first-file diff, MCP stdio
+- [x] Passphrase-sealed sync client and encrypted bundle; keys in `secrets.json`
+- [x] Telegram Bot API long-poll answered by the selected agent
+- [x] Widgets, daily summary prompt, markdown notes, system light/dark theme
+- [x] Web crate depends on `app` only under `wasm32`
+- [x] Silence unread `Job` fields on wasm32
+- [x] Per-agent OpenAI-compatible base URL
+- [x] On-device LiteRT (`ai_edge_litert` + `tools/litert_runner.py` + fixture model invoke)
+- [x] Interactive desktop terminal session
+- [x] Ciphertext `sync-host` + Cloudflare Worker for GET/POST `/v1/events`
+- [x] Encrypted bundle backup via megacmd and gws
+- [x] Personal WhatsApp Web bridge (`tools/whatsapp_bridge.mjs` + Baileys doctor)
+- [x] Android arm64 APK via `cargo xtask android --abi arm64-v8a` (print adb; do not run it)

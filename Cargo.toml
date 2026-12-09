@@ -4,6 +4,7 @@ members = [
     "crates/app",
     "crates/core",
     "crates/desktop",
+    "crates/sync-host",
     "crates/web",
     "xtask",
 ]

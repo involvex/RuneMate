@@ -1,0 +1,9 @@
+{
+  "name": "runemate-bridges",
+  "private": true,
+  "type": "module",
+  "description": "Optional desktop bridges for LiteRT-adjacent tooling and WhatsApp Web",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.18"
+  }
+}

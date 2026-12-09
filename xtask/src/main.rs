@@ -134,11 +134,10 @@ fn run_android(abi: &str, release: bool) -> Result<(), String> {
     run_cmd(&mut cargo)?;
 
     let so_name = format!("lib{LIB_STEM}.so");
-    let so_path = root
-        .join("target")
-        .join(target)
-        .join(profile)
-        .join(&so_name);
+    let cargo_target = env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let so_path = cargo_target.join(target).join(profile).join(&so_name);
     if !so_path.is_file() {
         return Err(format!(
             "expected shared library missing: {}",
@@ -146,15 +145,16 @@ fn run_android(abi: &str, release: bool) -> Result<(), String> {
         ));
     }
 
-    let out = root.join("target/android/app").join(abi);
+    let out = cargo_target.join("android/app").join(abi);
     let _ = fs::remove_dir_all(&out);
     fs::create_dir_all(out.join(format!("apk/lib/{abi}"))).map_err(io_err)?;
     fs::create_dir_all(out.join("dex")).map_err(io_err)?;
 
     let kt_dir = ensure_kotlin_host(&root, &rev)?;
-    println!("Compiling Kotlin host (dev.rune)...");
+    let kotlinc_bin = resolve_kotlinc()?;
+    println!("Compiling Kotlin host (dev.rune) with {}...", kotlinc_bin.display());
     let classes_jar = out.join("classes.jar");
-    let mut kotlinc = Command::new("kotlinc");
+    let mut kotlinc = Command::new(&kotlinc_bin);
     kotlinc
         .arg("-cp")
         .arg(&android_jar)
@@ -432,7 +432,7 @@ fn newest_clang(ndk_bin: &Path, target: &str) -> Result<PathBuf, String> {
 }
 
 fn kotlin_stdlib() -> Option<PathBuf> {
-    let kotlinc = which("kotlinc")?;
+    let kotlinc = resolve_kotlinc().ok()?;
     let home = kotlinc.parent()?.parent()?;
     for rel in ["lib/kotlin-stdlib.jar", "libexec/lib/kotlin-stdlib.jar"] {
         let p = home.join(rel);
@@ -441,6 +441,41 @@ fn kotlin_stdlib() -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn resolve_kotlinc() -> Result<PathBuf, String> {
+    if let Ok(path) = env::var("RUNEMATE_KOTLINC") {
+        let path = PathBuf::from(path.trim());
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(format!(
+            "RUNEMATE_KOTLINC is set but not a file: {}",
+            path.display()
+        ));
+    }
+    for name in ["kotlinc.bat", "kotlinc", "kotlinc.cmd"] {
+        if let Some(path) = which(name) {
+            return Ok(path);
+        }
+    }
+    let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    if let Some(base) = local {
+        for rel in [
+            "kotlin/kotlinc/bin/kotlinc.bat",
+            "Kotlin/kotlinc/bin/kotlinc.bat",
+            "kotlin/kotlinc/bin/kotlinc",
+        ] {
+            let candidate = base.join(rel);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(
+        "kotlinc not found. Install the Kotlin compiler and put it on PATH, or set RUNEMATE_KOTLINC."
+            .into(),
+    )
 }
 
 fn which(bin: &str) -> Option<PathBuf> {

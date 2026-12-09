@@ -56,6 +56,9 @@ pub struct State {
     pub project_path: TextEdit,
     pub provider_base: TextEdit,
     pub provider_model: TextEdit,
+    pub litert_model_path: TextEdit,
+    pub agent_base: TextEdit,
+    pub agent_model: TextEdit,
     pub api_key: TextEdit,
     pub sync_url: TextEdit,
     pub sync_bearer: TextEdit,
@@ -66,6 +69,8 @@ pub struct State {
     pub mcp_args: TextEdit,
     pub command: TextEdit,
     pub bundle: TextEdit,
+    pub whatsapp_qr: String,
+    pub whatsapp_notice: String,
 }
 
 impl Default for State {
@@ -94,6 +99,15 @@ impl State {
             .iter()
             .find(|note| note.id == settings.active_note_id)
             .cloned();
+        let active = world
+            .agents
+            .iter()
+            .find(|agent| agent.id == settings.active_agent_id);
+        let agent_base = active
+            .map(|agent| agent.provider_base.clone())
+            .unwrap_or_default();
+        let agent_model = active.map(|agent| agent.model.clone()).unwrap_or_default();
+        let wa = runemate_core::load_session();
         let state = Self {
             screen: Screen::Workspace,
             log,
@@ -122,6 +136,9 @@ impl State {
             project_path: TextEdit::new(""),
             provider_base: TextEdit::new(settings.provider_base),
             provider_model: TextEdit::new(settings.provider_model),
+            litert_model_path: TextEdit::new(settings.litert_model_path),
+            agent_base: TextEdit::new(agent_base),
+            agent_model: TextEdit::new(agent_model),
             api_key: TextEdit::new(secrets.api_key),
             sync_url: TextEdit::new(settings.sync_url),
             sync_bearer: TextEdit::new(secrets.sync_bearer),
@@ -132,6 +149,8 @@ impl State {
             mcp_args: TextEdit::new("{}"),
             command: TextEdit::new(""),
             bundle: TextEdit::new(""),
+            whatsapp_qr: wa.qr,
+            whatsapp_notice: wa.notice,
         };
         workers::publish(&state);
         state

@@ -5,9 +5,11 @@
 
 #![forbid(unsafe_code)]
 
+mod backup;
 mod command;
 mod crypto;
 mod git;
+mod litert;
 mod log;
 mod mcp;
 mod model;
@@ -16,10 +18,13 @@ mod provider;
 mod store;
 mod sync;
 mod telegram;
+mod whatsapp;
 
-pub use command::run_command;
+pub use backup::{BackupTarget, bundle_path, pull_bundle, push_bundle, write_bundle_file};
+pub use command::{poll_output, run_command, session_alive, start_session, stop_session, write_line};
 pub use crypto::{open_sealed, seal_bytes};
 pub use git::{GitFile, GitStatus, diff_file, git_status, parse_porcelain};
+pub use litert::is_litert_base;
 pub use log::Log;
 pub use mcp::{
     McpTool, call_tool, frame_message, list_tools, tool_result_text, tools_from_message,
@@ -45,6 +50,10 @@ pub use sync::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use telegram::send_message;
 pub use telegram::{Inbound, TelegramBatch, parse_updates, send_message_body};
+pub use whatsapp::{
+    WhatsAppInbound, WhatsAppSession, begin_link, confirm_linked, load_session, poll_inbox,
+    save_session, send_text as send_whatsapp, unlink as unlink_whatsapp,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use telegram::poll_once;

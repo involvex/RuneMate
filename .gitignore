@@ -3,3 +3,5 @@
 *.iml
 .DS_Store
 /web/pkg
+/tools/node_modules
+/tools/.venv
