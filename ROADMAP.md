@@ -2,12 +2,12 @@
 
 ## Now
 
-- [ ] Install `kotlinc` and finish `cargo xtask android --abi arm64-v8a` packaging (Rust `.so` already builds)
+- [ ] Optional Baileys / fuller WhatsApp Web bridge packaging (session + inbox/outbox seam already ships)
 
 ## Later
 
-- [ ] Optional Baileys / RUNEMATE_WHATSAPP bridge packaging
 - [ ] Optional ConPTY / Unix PTY upgrade for richer terminal escape handling
+- [ ] Generative .tflite tokenizer path beyond `ai-edge-litert` string inputs
 
 ## Done
 
@@ -22,9 +22,9 @@
 - [x] Web crate depends on `app` only under `wasm32`
 - [x] Silence unread `Job` fields on wasm32
 - [x] Per-agent OpenAI-compatible base URL
-- [x] On-device LiteRT provider path (`litert://local` + model path / runner)
+- [x] On-device LiteRT provider path (`litert://local` + `tools/litert_runner.py`)
 - [x] Interactive desktop terminal session
 - [x] Ciphertext `sync-host` + Cloudflare Worker for GET/POST `/v1/events`
 - [x] Encrypted bundle backup via megacmd and gws
 - [x] Personal WhatsApp Web text channel (session outside the log)
-- [x] Android Rust `librunemate.so` for `aarch64-linux-android`; xtask respects `CARGO_TARGET_DIR`
+- [x] Android arm64 APK via `cargo xtask android --abi arm64-v8a` (print adb; do not run it)

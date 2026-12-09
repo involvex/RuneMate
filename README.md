@@ -14,7 +14,7 @@ RuneMate is a local-first personal agent harness. The same Rust UI runs on deskt
 - Save an MCP stdio command, list its tools, and call one. A chat turn can also call those tools, up to four model rounds.
 - Sync the event log to any endpoint that speaks the HTTP contract below, or export an encrypted bundle and copy it yourself (megacmd / gws helpers included).
 - Connect a Telegram bot token. Inbound text is answered by the selected agent through the official Bot API.
-- Link a personal WhatsApp Web session on desktop (own number, not Business). Session files stay next to `secrets.json`.
+- Link a personal WhatsApp Web session on desktop (own number, not Business). Session files stay next to `secrets.json`. Optional bridge: `node tools/whatsapp_bridge.mjs` with `@whiskeysockets/baileys`.
 
 The window follows the system light and dark appearance through the OpenCode theme.
 
@@ -22,7 +22,7 @@ The window follows the system light and dark appearance through the OpenCode the
 
 Presets: Ollama, LM Studio, OpenAI, OpenRouter, LiteRT.
 
-LiteRT uses `litert://local` as the base URL and the model path from Settings. Weights stay on disk. Set `RUNEMATE_LITERT` to a runner binary that reads the model path and a JSON chat body on stdin and prints `{"text":"..."}`. A fixture file that starts with `# runemate-litert-echo` echoes the last user message for smoke tests.
+LiteRT uses `litert://local` as the base URL and the model path from Settings. Weights stay on disk. The app auto-discovers [`tools/litert_runner.py`](tools/litert_runner.py) (uses `ai-edge-litert` or `tflite_runtime` when installed, or a `model.tflite.prompt.txt` sibling). Override with `RUNEMATE_LITERT`. A fixture file that starts with `# runemate-litert-echo` echoes the last user message for smoke tests.
 
 Each agent can override the global base URL and model. Empty agent fields inherit Settings. That is how one agent stays on Ollama while another points at a remote OpenAI-compatible endpoint.
 
@@ -101,7 +101,7 @@ cargo xtask android --abi arm64-v8a
 # or: cargo xtask android --abi x86_64
 ```
 
-On this machine the Rust `librunemate.so` for `arm64-v8a` builds; packaging still needs `kotlinc`. Run the printed `adb install` and `am start` commands yourself after a successful APK build.
+`cargo xtask android` resolves `kotlinc` from `PATH`, `RUNEMATE_KOTLINC`, or `%LOCALAPPDATA%\kotlin\kotlinc\bin`. Run the printed `adb install` and `am start` commands yourself after a successful APK build.
 
 Git status, the interactive terminal, MCP stdio, Telegram polling, and WhatsApp linking are desktop-only. The Android UI says so where it matters.
 

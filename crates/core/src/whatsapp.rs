@@ -77,15 +77,7 @@ pub fn begin_link_in(dir: &std::path::Path) -> Result<WhatsAppSession, String> {
         notice: "Scan this with WhatsApp → Linked devices. Personal number only; not the Business API. Unofficial clients can violate WhatsApp terms and risk a ban.".into(),
     };
     save_session_in(dir, &session)?;
-    if let Ok(runner) = std::env::var("RUNEMATE_WHATSAPP") {
-        let runner = runner.trim();
-        if !runner.is_empty() {
-            let path = dir.join("whatsapp.session.json");
-            let _ = std::process::Command::new(runner)
-                .args(["link", path.to_string_lossy().as_ref()])
-                .spawn();
-        }
-    }
+    spawn_bridge(&["link"]);
     Ok(session)
 }
 
@@ -150,16 +142,73 @@ pub fn send_text_in(dir: &std::path::Path, chat_id: &str, text: &str) -> Result<
         .open(dir.join("whatsapp_outbox.jsonl"))
         .map_err(|err| err.to_string())?;
     writeln!(file, "{line}").map_err(|err| err.to_string())?;
+    spawn_bridge(&["flush"]);
+    Ok(())
+}
+
+fn spawn_bridge(args: &[&str]) {
     if let Ok(runner) = std::env::var("RUNEMATE_WHATSAPP") {
         let runner = runner.trim();
         if !runner.is_empty() {
-            let path = dir.join("whatsapp_outbox.jsonl");
-            let _ = std::process::Command::new(runner)
-                .args(["flush", path.to_string_lossy().as_ref()])
-                .spawn();
+            let mut parts = split_cmdline(runner);
+            if let Some(program) = parts.first().cloned() {
+                let rest: Vec<String> = parts.drain(1..).collect();
+                let _ = std::process::Command::new(program)
+                    .args(&rest)
+                    .args(args)
+                    .spawn();
+            }
+            return;
         }
     }
-    Ok(())
+    if let Some(script) = discover_bridge_script() {
+        let node = if cfg!(windows) { "node" } else { "node" };
+        let _ = std::process::Command::new(node)
+            .arg(&script)
+            .args(args)
+            .spawn();
+    }
+}
+
+fn discover_bridge_script() -> Option<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
+        let manifest = std::path::PathBuf::from(manifest);
+        roots.push(manifest.join("../.."));
+    }
+    for root in roots {
+        let candidate = root.join("tools/whatsapp_bridge.mjs");
+        if let Ok(path) = candidate.canonicalize() {
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn split_cmdline(value: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in value.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            ' ' if !in_quotes => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 #[cfg(test)]

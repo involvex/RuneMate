@@ -12,8 +12,8 @@ pub fn is_litert_base(base: &str) -> bool {
 /// Order:
 /// 1. Require a model path that exists on disk.
 /// 2. If `RUNEMATE_LITERT` names a runner, pipe a JSON request on stdin and read JSON text out.
-/// 3. If the file starts with the `# runemate-litert-echo` marker, echo the last user message (tests / smoke).
-/// 4. Otherwise explain how to point `RUNEMATE_LITERT` at a LiteRT runner binary.
+/// 3. If the file starts with the `# runemate-litert-echo` marker, echo the last user message.
+/// 4. Auto-discover `tools/litert_runner.py` (ai_edge_litert / tflite_runtime / `.prompt.txt`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn complete(
     request: &ChatRequest,
@@ -31,11 +31,8 @@ pub fn complete(
         return Err(format!("LiteRT model path is not a file: {path}"));
     }
 
-    if let Ok(runner) = std::env::var("RUNEMATE_LITERT") {
-        let runner = runner.trim();
-        if !runner.is_empty() {
-            return run_external(runner, path, request, &mut on_text);
-        }
+    if let Some(runner) = configured_runner() {
+        return run_external(&runner, path, request, &mut on_text);
     }
 
     let head = std::fs::read_to_string(path)
@@ -52,8 +49,12 @@ pub fn complete(
         });
     }
 
+    if let Some(runner) = discover_python_runner() {
+        return run_external(&runner, path, request, &mut on_text);
+    }
+
     Err(format!(
-        "LiteRT model is at {path}, but no runner is configured. Set RUNEMATE_LITERT to a binary that reads the model path and a JSON chat body on stdin, then prints {{\"text\":\"...\"}}."
+        "LiteRT model is at {path}, but no runner is configured. Set RUNEMATE_LITERT, or keep tools/litert_runner.py next to the checkout and `pip install ai-edge-litert`."
     ))
 }
 
@@ -77,12 +78,82 @@ fn last_user_text(messages: &[ChatMessage]) -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn configured_runner() -> Option<Vec<String>> {
+    let value = std::env::var("RUNEMATE_LITERT").ok()?;
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    Some(split_cmdline(value))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn discover_python_runner() -> Option<Vec<String>> {
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            roots.push(dir.to_path_buf());
+            roots.push(dir.join(".."));
+            roots.push(dir.join("../.."));
+        }
+    }
+    if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
+        let manifest = std::path::PathBuf::from(manifest);
+        roots.push(manifest.clone());
+        roots.push(manifest.join(".."));
+        roots.push(manifest.join("../.."));
+    }
+    for root in roots {
+        let candidate = root.join("tools/litert_runner.py");
+        if let Ok(path) = candidate.canonicalize() {
+            if path.is_file() {
+                let python = if cfg!(windows) {
+                    "python".to_string()
+                } else {
+                    "python3".to_string()
+                };
+                return Some(vec![python, path.display().to_string()]);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn split_cmdline(value: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in value.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            ' ' if !in_quotes => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn run_external(
-    runner: &str,
+    runner: &[String],
     model_path: &str,
     request: &ChatRequest,
     on_text: &mut impl FnMut(&str),
 ) -> Result<Completion, String> {
+    let (program, args) = runner
+        .split_first()
+        .ok_or_else(|| "empty LiteRT runner".to_string())?;
     let body = serde_json::json!({
         "model_path": model_path,
         "model": request.model,
@@ -91,13 +162,14 @@ fn run_external(
             "content": message.content,
         })).collect::<Vec<_>>(),
     });
-    let mut child = std::process::Command::new(runner)
+    let mut child = std::process::Command::new(program)
+        .args(args)
         .arg(model_path)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|err| format!("LiteRT runner failed to start ({runner}): {err}"))?;
+        .map_err(|err| format!("LiteRT runner failed to start ({program}): {err}"))?;
     {
         use std::io::Write;
         let stdin = child.stdin.as_mut().ok_or("LiteRT runner stdin missing")?;
@@ -162,6 +234,43 @@ mod tests {
         };
         let done = complete(&request, path.to_str().unwrap(), |_| {}).unwrap();
         assert_eq!(done.text, "hello device");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn python_runner_uses_prompt_sibling() {
+        let dir = std::env::temp_dir().join(format!("runemate-litert-py-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let model = dir.join("tiny.tflite");
+        std::fs::write(&model, "not-a-real-graph").unwrap();
+        std::fs::write(
+            dir.join("tiny.tflite.prompt.txt"),
+            "on-device: {{prompt}}",
+        )
+        .unwrap();
+        let runner = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/litert_runner.py");
+        let runner = runner.canonicalize().expect("tools/litert_runner.py");
+        assert!(runner.is_file(), "missing {}", runner.display());
+        let request = ChatRequest {
+            base_url: "litert://local".into(),
+            api_key: String::new(),
+            model: "on-device".into(),
+            messages: vec![ChatMessage::user("ping")],
+            tools: Vec::new(),
+            litert_model_path: model.to_string_lossy().into(),
+        };
+        let cmdline = vec![
+            if cfg!(windows) {
+                "python".into()
+            } else {
+                "python3".into()
+            },
+            runner.display().to_string(),
+        ];
+        let done = run_external(&cmdline, model.to_str().unwrap(), &request, &mut |_| {}).unwrap();
+        assert_eq!(done.text, "on-device: ping");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

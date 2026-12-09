@@ -7,7 +7,8 @@
 - `cargo test -p runemate-core` — core unit tests
 - `cargo test -p app` — headless shell tests
 - `cargo run -p sync-host` — local ciphertext sync host (`RUNEMATE_SYNC_BIND`, `RUNEMATE_SYNC_BEARER`)
-- `cargo xtask android --abi arm64-v8a` — build APK (no adb)
+- `cargo xtask android --abi arm64-v8a` — build APK (no adb); set `RUNEMATE_KOTLINC` if needed
+- APK output (when `CARGO_TARGET_DIR` is set): `$CARGO_TARGET_DIR/android/app/arm64-v8a/app-arm64-v8a.apk`
 
 ## Layout
 
