@@ -142,6 +142,25 @@ async function flush() {
   process.exit(0);
 }
 
+async function doctor() {
+  const baileys = await loadBaileys();
+  const names = Object.keys(baileys);
+  fs.mkdirSync(home, { recursive: true });
+  const session = readSession();
+  session.notice =
+    "Baileys loaded. Run `node tools/whatsapp_bridge.mjs link` and scan the QR.";
+  writeSession(session);
+  console.log(
+    JSON.stringify({
+      ok: true,
+      baileys: true,
+      exports: names.slice(0, 8),
+      home,
+      sessionPath,
+    }),
+  );
+}
+
 const cmd = process.argv[2] || "link";
 if (cmd === "link") {
   link().catch((err) => {
@@ -153,7 +172,12 @@ if (cmd === "link") {
     console.error(err);
     process.exit(1);
   });
+} else if (cmd === "doctor") {
+  doctor().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 } else {
-  console.error("usage: node tools/whatsapp_bridge.mjs [link|flush]");
+  console.error("usage: node tools/whatsapp_bridge.mjs [link|flush|doctor]");
   process.exit(2);
 }

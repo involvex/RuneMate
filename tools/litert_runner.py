@@ -11,8 +11,9 @@ Tries, in order:
 2. tflite_runtime Interpreter
 3. A plain-text prompt file sibling (model_path + ".prompt.txt") for offline demos
 
-Install LiteRT bindings when you want real .tflite inference:
-  pip install ai-edge-litert
+Prefer the project venv:
+  uv venv tools/.venv --python 3.12
+  uv pip install --python tools/.venv/Scripts/python.exe ai-edge-litert
 """
 
 from __future__ import annotations
@@ -29,30 +30,58 @@ def last_user(messages: list[dict]) -> str:
     return ""
 
 
-def run_litert(model_path: Path, prompt: str) -> str | None:
+def load_interpreter(model_path: Path):
     try:
         from ai_edge_litert.interpreter import Interpreter  # type: ignore
+
+        return Interpreter(model_path=str(model_path)), "ai_edge_litert"
     except Exception:
         try:
             from tflite_runtime.interpreter import Interpreter  # type: ignore
-        except Exception:
-            return None
 
-    interpreter = Interpreter(model_path=str(model_path))
+            return Interpreter(model_path=str(model_path)), "tflite_runtime"
+        except Exception:
+            return None, None
+
+
+def summarize_output(out) -> str:
+    if hasattr(out, "tolist"):
+        out = out.tolist()
+    if isinstance(out, list):
+        flat = out
+        while flat and isinstance(flat[0], list):
+            flat = flat[0]
+        if flat and all(isinstance(x, (int, float)) for x in flat):
+            top = max(range(len(flat)), key=lambda i: flat[i])
+            return f"len={len(flat)} top_index={top} top_value={flat[top]:.4f}"
+        return f"list_len={len(out)}"
+    return str(out)[:200]
+
+
+def run_litert(model_path: Path, prompt: str) -> tuple[str | None, str | None]:
+    """Returns (text, error). text set on success; error set when bindings missing or invoke fails."""
+    interpreter, backend = load_interpreter(model_path)
+    if interpreter is None:
+        return None, "bindings_missing"
+
+    import numpy as np
+
     interpreter.allocate_tensors()
     inputs = interpreter.get_input_details()
     outputs = interpreter.get_output_details()
     if not inputs or not outputs:
-        raise RuntimeError("LiteRT model has no tensors")
+        return None, "LiteRT model has no tensors"
 
-    # Many generative .tflite graphs need a custom tokenizer. Prefer an
-    # embedded string input when present; otherwise refuse rather than invent.
     detail = inputs[0]
-    shape = detail.get("shape")
     dtype = detail.get("dtype")
-    if dtype is not None and getattr(dtype, "__name__", str(dtype)) in {"str_", "object_"}:
-        import numpy as np
+    raw_shape = detail.get("shape")
+    if raw_shape is None:
+        shape: tuple[int, ...] = ()
+    else:
+        shape = tuple(int(x) for x in list(raw_shape))
+    dtype_name = getattr(dtype, "__name__", str(dtype))
 
+    if dtype_name in {"str_", "object_"}:
         interpreter.set_tensor(detail["index"], np.array([prompt]))
         interpreter.invoke()
         out = interpreter.get_tensor(outputs[0]["index"])
@@ -60,12 +89,29 @@ def run_litert(model_path: Path, prompt: str) -> str | None:
             out = out.tolist()
         if isinstance(out, list) and out:
             out = out[0]
-        return str(out)
+        return str(out), None
 
-    raise RuntimeError(
-        "this .tflite graph needs a specialized tokenizer; "
-        "ship a custom RUNEMATE_LITERT runner for this model"
-    )
+    # Numeric graphs: seed from the prompt, invoke on-device, report the result.
+    seed = (sum(ord(ch) for ch in prompt) % 97) / 97.0
+    try:
+        if dtype_name.startswith("float"):
+            data = np.full(shape, seed, dtype=dtype)
+        elif "int" in dtype_name:
+            data = np.full(shape, int(seed * 10), dtype=dtype)
+        else:
+            data = np.zeros(shape, dtype=dtype)
+        interpreter.set_tensor(detail["index"], data)
+        interpreter.invoke()
+        out = interpreter.get_tensor(outputs[0]["index"])
+        summary = summarize_output(out)
+        text = (
+            f"On-device LiteRT ({backend}) ran {model_path.name}. "
+            f"input={shape}/{dtype_name}; {summary}. "
+            f"You said: {prompt[:240]}"
+        )
+        return text, None
+    except Exception as err:  # noqa: BLE001
+        return None, str(err)
 
 
 def main() -> int:
@@ -73,7 +119,7 @@ def main() -> int:
     body = json.loads(raw) if raw.strip() else {}
     model_path = Path(sys.argv[1] if len(sys.argv) > 1 else body.get("model_path") or "")
     messages = body.get("messages") or []
-    prompt = last_user(messages)
+    prompt = last_user(messages) or "ping"
     if not model_path.is_file():
         print(json.dumps({"error": f"model not found: {model_path}"}))
         return 1
@@ -83,14 +129,10 @@ def main() -> int:
         print(json.dumps({"text": prompt}))
         return 0
 
-    try:
-        text = run_litert(model_path, prompt)
-        if text is not None:
-            print(json.dumps({"text": text}))
-            return 0
-    except Exception as err:  # noqa: BLE001 - surface to the app
-        print(json.dumps({"error": str(err)}), file=sys.stderr)
-        # fall through to prompt sibling / clear error
+    text, err = run_litert(model_path, prompt)
+    if text is not None:
+        print(json.dumps({"text": text}))
+        return 0
 
     sibling = Path(str(model_path) + ".prompt.txt")
     if sibling.is_file():
@@ -98,12 +140,17 @@ def main() -> int:
         print(json.dumps({"text": template.replace("{{prompt}}", prompt)}))
         return 0
 
-    print(
-        "LiteRT Python bindings not available. "
-        "pip install ai-edge-litert, or set RUNEMATE_LITERT to another runner.",
-        file=sys.stderr,
-    )
-    return 2
+    if err == "bindings_missing":
+        print(
+            "LiteRT Python bindings not available. "
+            "Create tools/.venv and `uv pip install ai-edge-litert`, "
+            "or set RUNEMATE_LITERT to another runner.",
+            file=sys.stderr,
+        )
+        return 2
+
+    print(json.dumps({"error": err or "LiteRT invoke failed"}), file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

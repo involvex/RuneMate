@@ -2,12 +2,12 @@
 
 ## Now
 
-- [ ] Optional Baileys / fuller WhatsApp Web bridge packaging (session + inbox/outbox seam already ships)
+- [ ] (empty — next session: live WhatsApp QR on a personal device if desired)
 
 ## Later
 
 - [ ] Optional ConPTY / Unix PTY upgrade for richer terminal escape handling
-- [ ] Generative .tflite tokenizer path beyond `ai-edge-litert` string inputs
+- [ ] Generative LLM .tflite tokenizer path beyond numeric / string LiteRT graphs
 
 ## Done
 
@@ -22,9 +22,9 @@
 - [x] Web crate depends on `app` only under `wasm32`
 - [x] Silence unread `Job` fields on wasm32
 - [x] Per-agent OpenAI-compatible base URL
-- [x] On-device LiteRT provider path (`litert://local` + `tools/litert_runner.py`)
+- [x] On-device LiteRT (`ai_edge_litert` + `tools/litert_runner.py` + fixture model invoke)
 - [x] Interactive desktop terminal session
 - [x] Ciphertext `sync-host` + Cloudflare Worker for GET/POST `/v1/events`
 - [x] Encrypted bundle backup via megacmd and gws
-- [x] Personal WhatsApp Web text channel (session outside the log)
+- [x] Personal WhatsApp Web bridge (`tools/whatsapp_bridge.mjs` + Baileys doctor)
 - [x] Android arm64 APK via `cargo xtask android --abi arm64-v8a` (print adb; do not run it)

@@ -110,7 +110,15 @@ fn discover_python_runner() -> Option<Vec<String>> {
         let candidate = root.join("tools/litert_runner.py");
         if let Ok(path) = candidate.canonicalize() {
             if path.is_file() {
-                let python = if cfg!(windows) {
+                let tools = path.parent().unwrap_or(path.as_path());
+                let venv_python = if cfg!(windows) {
+                    tools.join(".venv/Scripts/python.exe")
+                } else {
+                    tools.join(".venv/bin/python")
+                };
+                let python = if venv_python.is_file() {
+                    venv_python.display().to_string()
+                } else if cfg!(windows) {
                     "python".to_string()
                 } else {
                     "python3".to_string()
@@ -272,5 +280,38 @@ mod tests {
         let done = run_external(&cmdline, model.to_str().unwrap(), &request, &mut |_| {}).unwrap();
         assert_eq!(done.text, "on-device: ping");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn python_runner_invokes_real_tflite_on_device() {
+        let tools = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools");
+        let runner = tools.join("litert_runner.py");
+        let model = tools.join("fixtures/mnist.tflite");
+        let venv = if cfg!(windows) {
+            tools.join(".venv/Scripts/python.exe")
+        } else {
+            tools.join(".venv/bin/python")
+        };
+        if !venv.is_file() || !model.is_file() {
+            eprintln!("skipping: tools/.venv or fixtures/mnist.tflite missing");
+            return;
+        }
+        let request = ChatRequest {
+            base_url: "litert://local".into(),
+            api_key: String::new(),
+            model: "on-device".into(),
+            messages: vec![ChatMessage::user("classify this")],
+            tools: Vec::new(),
+            litert_model_path: model.display().to_string(),
+        };
+        let cmdline = vec![venv.display().to_string(), runner.display().to_string()];
+        let done = run_external(&cmdline, model.to_str().unwrap(), &request, &mut |_| {}).unwrap();
+        assert!(
+            done.text.contains("On-device LiteRT"),
+            "unexpected {}",
+            done.text
+        );
+        assert!(done.text.contains("mnist.tflite"), "{}", done.text);
     }
 }
