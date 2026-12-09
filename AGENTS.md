@@ -18,7 +18,7 @@
 - `crates/sync-host` — GET/POST `/v1/events` ciphertext host
 - `crates/web` — wasm host
 - `sync/worker` — Cloudflare Worker with the same sync contract
-- `mobile/android` — AndroidManifest.xml
+- `mobile/android` — AndroidManifest.xml, launcher icons under `res/`
 - `xtask` — cross-platform APK packager
 - `.agents/skills` — project agent skills
 
@@ -32,6 +32,7 @@
 
 - Do not vendor Rune Kotlin sources; xtask fetches them for the pinned rev.
 - Do not run `adb install` / `am start` from agents; print the commands instead.
+- Android launcher icons: `python mobile/android/gen_icons.py` then `cargo xtask android`; grant storage/all-files in system settings after install (manifest declares them).
 - Project skill `rune-ui` is the native UI skill; it is not the personal OpenCode ui-outline skill.
 - A wasm build of `app` still typechecks `Job`, but only the native worker reads its fields.
 - WhatsApp Web for a personal number is unofficial and can risk an account ban; session files stay next to `secrets.json`.

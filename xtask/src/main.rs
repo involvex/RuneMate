@@ -189,6 +189,19 @@ fn run_android(abi: &str, release: bool) -> Result<(), String> {
     let aapt2 = build_tools.join(if cfg!(windows) { "aapt2.exe" } else { "aapt2" });
     let unaligned = out.join("unaligned.apk");
     let manifest = root.join("mobile/android/AndroidManifest.xml");
+    let res_dir = root.join("mobile/android/res");
+    if !res_dir.is_dir() {
+        return Err(format!("missing Android resources at {}", res_dir.display()));
+    }
+    let compiled_res = out.join("compiled.zip");
+    run_cmd(
+        Command::new(&aapt2)
+            .arg("compile")
+            .arg("--dir")
+            .arg(&res_dir)
+            .arg("-o")
+            .arg(&compiled_res),
+    )?;
     run_cmd(
         Command::new(&aapt2)
             .arg("link")
@@ -197,7 +210,8 @@ fn run_android(abi: &str, release: bool) -> Result<(), String> {
             .arg("--manifest")
             .arg(&manifest)
             .arg("-o")
-            .arg(&unaligned),
+            .arg(&unaligned)
+            .arg(&compiled_res),
     )?;
 
     fs::copy(out.join("dex/classes.dex"), out.join("apk/classes.dex")).map_err(io_err)?;

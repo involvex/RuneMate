@@ -7,13 +7,13 @@ use crate::State;
 use crate::actions;
 use crate::ui::chrome::{self, FONT_UI, FONT_UI_SEMIBOLD};
 
-pub fn page(state: &State, kit: &Kit) -> El {
-    let widgets = widgets(state, kit);
+pub fn page(state: &State, kit: &Kit, narrow: bool) -> El {
+    let widgets = widgets(state, kit, narrow);
     let thread = thread(state, kit);
     let composer = TextArea::new(&state.composer)
         .label("Message")
         .placeholder("Ask Mate, or leave a task for the daily summary")
-        .rows(3)
+        .rows(if narrow { 4 } else { 3 })
         .width(None)
         .on_edit(|state: &mut State| &mut state.composer)
         .on_submit(|state: &mut State, _| actions::send(state))
@@ -27,6 +27,23 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .on_press(|state: &mut State| actions::summarize(state))
         .build(kit)
         .key("summarize");
+
+    let composer_block = if narrow {
+        col()
+            .key("composer-block")
+            .w_full()
+            .gap(8.0)
+            .child(composer)
+            .child(row().w_full().gap(8.0).child(send).child(summarize))
+    } else {
+        row()
+            .key("composer-block")
+            .w_full()
+            .gap(8.0)
+            .child(composer)
+            .child(send)
+            .child(summarize)
+    };
 
     chrome::page(
         kit,
@@ -42,14 +59,7 @@ pub fn page(state: &State, kit: &Kit) -> El {
                 &format!("{} · {}", state.active_agent_name(), thread_title(state)),
             ))
             .child(thread)
-            .child(
-                row()
-                    .w_full()
-                    .gap(8.0)
-                    .child(composer)
-                    .child(send)
-                    .child(summarize),
-            ),
+            .child(composer_block),
     )
 }
 
@@ -77,20 +87,27 @@ fn pickers(state: &State, kit: &Kit) -> El {
     col().w_full().gap(6.0).child(agents).child(threads)
 }
 
-fn widgets(state: &State, kit: &Kit) -> El {
+fn widgets(state: &State, kit: &Kit, narrow: bool) -> El {
     let settings = &state.world.settings;
-    let mut row = row().key("widgets").w_full().gap(8.0);
+    let mut cards = Vec::new();
     if settings.show_agent {
-        row = row.child(card(
+        cards.push(card(
             kit,
             "widget-agent",
             "Agent",
             &state.active_agent_name(),
+            narrow,
         ));
     }
     if settings.show_tasks {
         let open = state.world.tasks.iter().filter(|task| !task.done).count();
-        row = row.child(card(kit, "widget-tasks", "Open tasks", &open.to_string()));
+        cards.push(card(
+            kit,
+            "widget-tasks",
+            "Open tasks",
+            &open.to_string(),
+            narrow,
+        ));
     }
     if settings.show_summary {
         let summary = if settings.last_summary.is_empty() {
@@ -98,23 +115,35 @@ fn widgets(state: &State, kit: &Kit) -> El {
         } else {
             settings.last_summary.chars().take(80).collect()
         };
-        row = row.child(card(kit, "widget-summary", "Today", &summary));
+        cards.push(card(kit, "widget-summary", "Today", &summary, narrow));
     }
     if settings.show_sync {
-        row = row.child(card(
+        cards.push(card(
             kit,
             "widget-sync",
             "Sync cursor",
             &state.log.sync_cursor.to_string(),
+            narrow,
         ));
     }
-    row
+    if narrow {
+        let mut stack = col().key("widgets").w_full().gap(8.0);
+        for card in cards {
+            stack = stack.child(card);
+        }
+        stack
+    } else {
+        let mut row = row().key("widgets").w_full().gap(8.0);
+        for card in cards {
+            row = row.child(card);
+        }
+        row
+    }
 }
 
-fn card(kit: &Kit, key: &str, title: &str, body: &str) -> El {
-    col()
+fn card(kit: &Kit, key: &str, title: &str, body: &str, narrow: bool) -> El {
+    let mut card = col()
         .key(key)
-        .w(180.0)
         .padding(12.0)
         .gap(6.0)
         .radius(6.0)
@@ -130,7 +159,13 @@ fn card(kit: &Kit, key: &str, title: &str, body: &str) -> El {
                 .font(FONT_UI)
                 .color(kit.c.text_muted)
                 .wrap(),
-        )
+        );
+    if narrow {
+        card = card.w_full();
+    } else {
+        card = card.w(180.0);
+    }
+    card
 }
 
 fn thread(state: &State, kit: &Kit) -> El {

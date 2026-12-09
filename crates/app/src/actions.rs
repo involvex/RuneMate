@@ -29,6 +29,12 @@ pub fn persist(state: &State) {
 
 pub fn go(state: &mut State, screen: Screen) {
     state.screen = screen;
+    state.nav_open = false;
+    state.error.clear();
+}
+
+pub fn toggle_nav(state: &mut State) {
+    state.nav_open = !state.nav_open;
     state.error.clear();
 }
 

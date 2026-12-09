@@ -30,6 +30,8 @@ pub enum Screen {
 
 pub struct State {
     pub screen: Screen,
+    /// Full-width nav sheet on narrow layouts (width under 720).
+    pub nav_open: bool,
     pub log: Log,
     pub world: World,
     pub secrets: Secrets,
@@ -110,6 +112,7 @@ impl State {
         let wa = runemate_core::load_session();
         let state = Self {
             screen: Screen::Workspace,
+            nav_open: false,
             log,
             world,
             secrets: secrets.clone(),
@@ -199,6 +202,15 @@ mod tests {
         )
     }
 
+    fn narrow_runtime() -> Runtime<State> {
+        Runtime::new(
+            State::default(),
+            view::view,
+            (390.0, 844.0),
+            Env::new(true, 2.0),
+        )
+    }
+
     #[test]
     fn workspace_shows_an_empty_thread_and_widgets() {
         let mut rt = runtime();
@@ -209,6 +221,26 @@ mod tests {
         assert!(rt.find("workspace").is_some());
         assert!(rt.find("empty-thread").is_some());
         assert!(rt.find("widget-agent").is_some());
+        assert!(rt.find("nav-toggle").is_none());
+    }
+
+    #[test]
+    fn narrow_shell_collapses_sidebar_into_nav_sheet() {
+        let mut rt = narrow_runtime();
+        rt.frame(0.0);
+        assert!(rt.find("sidebar").is_none());
+        assert!(rt.find("content").is_some());
+        assert!(rt.find("nav-toggle").is_some());
+        assert!(rt.find("nav-workspace").is_none());
+        tap(&mut rt, "nav-toggle");
+        assert!(rt.find("nav-workspace").is_some());
+        assert!(rt.find("nav-sheet").is_some());
+        assert!(rt.find("content").is_none());
+        tap(&mut rt, "nav-workspace");
+        assert!(rt.find("workspace").is_some());
+        assert!(rt.find("sidebar").is_none());
+        assert!(rt.find("content").is_some());
+        assert!(rt.find("nav-sheet").is_none());
     }
 
     #[test]

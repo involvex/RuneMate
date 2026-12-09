@@ -23,6 +23,14 @@ description: >-
 - `dev.rune.RuneActivity` (prefer `launchMode="singleTask"` for deep links)
 - `meta-data android:name="dev.rune.lib_name"` matching the underscored crate name
 - `RuneClipboardProvider` authority `<package>.rune.clipboard`
+- `android:icon` / `android:roundIcon` → `@mipmap/ic_launcher` (+ `_round`)
+- Declared storage / network / camera / mic / notification permissions for the personal device
+
+## Resources
+
+Launcher art lives under `mobile/android/res/` (mipmaps + adaptive `mipmap-anydpi-v26`).
+Regenerate from `mobile/android/icon-master.png` with `python mobile/android/gen_icons.py`.
+`cargo xtask android` runs `aapt2 compile --dir mobile/android/res` before `aapt2 link`.
 
 ## Package
 
