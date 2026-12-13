@@ -22,7 +22,7 @@ The window follows the system light and dark appearance through the OpenCode the
 
 Presets: Ollama, LM Studio, OpenAI, OpenRouter, LiteRT.
 
-LiteRT uses `litert://local` as the base URL and the model path from Settings. Weights stay on disk. Prefer `tools/.venv` with `ai-edge-litert` (see [`tools/README.md`](tools/README.md)). The app auto-discovers [`tools/litert_runner.py`](tools/litert_runner.py). Override with `RUNEMATE_LITERT`. `tools/fixtures/mnist.tflite` is a smoke model that runs on-device through LiteRT.
+LiteRT uses `litert://local` as the base URL and the model path from Settings. Weights stay on disk. Prefer `tools/.venv` with `ai-edge-litert` (see [`tools/README.md`](tools/README.md)). The app auto-discovers [`tools/litert_runner.py`](tools/litert_runner.py). Override with `RUNEMATE_LITERT`. `tools/fixtures/mnist.tflite` is a numeric smoke model; generative graphs use a sibling `{model}.vocab.txt` / `{model}.tokenizer.json` for encode→invoke→decode (`tools/fixtures/tiny_gen.tflite` covers the tokenizer path offline).
 
 Each agent can override the global base URL and model. Empty agent fields inherit Settings. That is how one agent stays on Ollama while another points at a remote OpenAI-compatible endpoint.
 

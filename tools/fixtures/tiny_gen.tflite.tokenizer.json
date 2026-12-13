@@ -1,0 +1,16 @@
+{
+  "unk": "<unk>",
+  "pad": "<pad>",
+  "vocab": {
+    "<pad>": 0,
+    "<unk>": 1,
+    "<bos>": 2,
+    "<eos>": 3,
+    "hello": 4,
+    "world": 5,
+    "rune": 6,
+    "mate": 7,
+    "tokens": 8,
+    "ping": 9
+  }
+}

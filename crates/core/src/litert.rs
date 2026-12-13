@@ -13,7 +13,8 @@ pub fn is_litert_base(base: &str) -> bool {
 /// 1. Require a model path that exists on disk.
 /// 2. If `RUNEMATE_LITERT` names a runner, pipe a JSON request on stdin and read JSON text out.
 /// 3. If the file starts with the `# runemate-litert-echo` marker, echo the last user message.
-/// 4. Auto-discover `tools/litert_runner.py` (ai_edge_litert / tflite_runtime / `.prompt.txt`).
+/// 4. Auto-discover `tools/litert_runner.py` (string graphs, generative vocab siblings,
+///    numeric graphs, or `.prompt.txt`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn complete(
     request: &ChatRequest,
@@ -313,5 +314,95 @@ mod tests {
             done.text
         );
         assert!(done.text.contains("mnist.tflite"), "{}", done.text);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn python_runner_tokenizes_generative_fixture() {
+        let tools = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools");
+        let runner = tools.join("litert_runner.py");
+        let model = tools.join("fixtures/tiny_gen.tflite");
+        assert!(runner.is_file(), "missing {}", runner.display());
+        assert!(model.is_file(), "missing {}", model.display());
+        assert!(
+            tools.join("fixtures/tiny_gen.tflite.vocab.txt").is_file(),
+            "missing vocab sibling"
+        );
+        let request = ChatRequest {
+            base_url: "litert://local".into(),
+            api_key: String::new(),
+            model: "on-device".into(),
+            messages: vec![ChatMessage::user("Hello RuneMate tokens")],
+            tools: Vec::new(),
+            litert_model_path: model.display().to_string(),
+        };
+        let cmdline = vec![
+            if cfg!(windows) {
+                "python".into()
+            } else {
+                "python3".into()
+            },
+            runner.display().to_string(),
+        ];
+        let done = run_external(&cmdline, model.to_str().unwrap(), &request, &mut |_| {}).unwrap();
+        assert!(
+            done.text.contains("On-device LiteRT tokens"),
+            "unexpected {}",
+            done.text
+        );
+        assert!(done.text.contains("decoded="), "{}", done.text);
+        assert!(
+            done.text.to_lowercase().contains("hello"),
+            "missing hello in {}",
+            done.text
+        );
+        assert!(
+            done.text.to_lowercase().contains("rune")
+                || done.text.to_lowercase().contains("mate")
+                || done.text.to_lowercase().contains("tokens"),
+            "missing vocab hits in {}",
+            done.text
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn python_runner_loads_tokenizer_json_sibling() {
+        let dir = std::env::temp_dir().join(format!(
+            "runemate-litert-tokjson-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let model = dir.join("gen.tflite");
+        std::fs::write(&model, "# runemate-litert-tokens\n").unwrap();
+        std::fs::write(
+            dir.join("gen.tflite.tokenizer.json"),
+            r#"{"unk":"<unk>","pad":"<pad>","vocab":{"<pad>":0,"<unk>":1,"ping":2,"pong":3}}"#,
+        )
+        .unwrap();
+        let runner = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/litert_runner.py")
+            .canonicalize()
+            .expect("tools/litert_runner.py");
+        let request = ChatRequest {
+            base_url: "litert://local".into(),
+            api_key: String::new(),
+            model: "on-device".into(),
+            messages: vec![ChatMessage::user("ping")],
+            tools: Vec::new(),
+            litert_model_path: model.to_string_lossy().into(),
+        };
+        let cmdline = vec![
+            if cfg!(windows) {
+                "python".into()
+            } else {
+                "python3".into()
+            },
+            runner.display().to_string(),
+        ];
+        let done = run_external(&cmdline, model.to_str().unwrap(), &request, &mut |_| {}).unwrap();
+        assert!(done.text.contains("ids="), "{}", done.text);
+        assert!(done.text.contains("decoded=ping"), "{}", done.text);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

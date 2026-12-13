@@ -6,10 +6,11 @@
 
 ## Later
 
-- [ ] Generative LLM .tflite tokenizer path beyond numeric / string LiteRT graphs
+- [ ] (empty)
 
 ## Done
 
+- [x] Generative LLM .tflite tokenizer path (sibling vocab / tokenizer.json encode→invoke→decode)
 - [x] ConPTY / Unix PTY terminal session with ANSI/CR sanitization for the traces pane
 - [x] Live WhatsApp QR from `whatsapp.session.json` (worker reload + mono matrix in Settings)
 - [x] Shared Rune shell for desktop, Android, and web (`runemate` binary)
