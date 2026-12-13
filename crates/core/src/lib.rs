@@ -51,8 +51,8 @@ pub use sync::{
 pub use telegram::send_message;
 pub use telegram::{Inbound, TelegramBatch, parse_updates, send_message_body};
 pub use whatsapp::{
-    WhatsAppInbound, WhatsAppSession, begin_link, confirm_linked, load_session, poll_inbox,
-    save_session, send_text as send_whatsapp, unlink as unlink_whatsapp,
+    WhatsAppInbound, WhatsAppSession, begin_link, confirm_linked, is_live_qr_payload, load_session,
+    poll_inbox, qr_matrix, save_session, send_text as send_whatsapp, unlink as unlink_whatsapp,
 };
 
 #[cfg(not(target_arch = "wasm32"))]

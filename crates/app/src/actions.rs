@@ -455,6 +455,20 @@ pub fn finish_backup(state: &mut State, result: Result<String, String>, pulled: 
     }
 }
 
+/// Copy a WhatsApp session file into UI state and refresh the worker snap.
+pub fn apply_whatsapp_session(state: &mut State, session: runemate_core::WhatsAppSession) {
+    let changed =
+        state.whatsapp_qr != session.qr || state.whatsapp_notice != session.notice;
+    if changed {
+        state.whatsapp_qr = session.qr;
+        state.whatsapp_notice = session.notice;
+        if session.linked {
+            state.status = "WhatsApp linked".into();
+        }
+    }
+    workers::publish(state);
+}
+
 pub fn link_whatsapp(state: &mut State) {
     if !native_desktop() {
         state.error = "WhatsApp linking runs on the desktop app.".into();
@@ -465,6 +479,7 @@ pub fn link_whatsapp(state: &mut State) {
             state.whatsapp_qr = session.qr;
             state.whatsapp_notice = session.notice;
             state.status = "Scan the WhatsApp QR / pairing code".into();
+            workers::publish(state);
         }
         Err(error) => state.error = error,
     }
@@ -473,8 +488,7 @@ pub fn link_whatsapp(state: &mut State) {
 pub fn confirm_whatsapp(state: &mut State) {
     match runemate_core::confirm_linked() {
         Ok(session) => {
-            state.whatsapp_qr = session.qr;
-            state.whatsapp_notice = session.notice;
+            apply_whatsapp_session(state, session);
             state.status = "WhatsApp linked".into();
         }
         Err(error) => state.error = error,
@@ -487,6 +501,7 @@ pub fn unlink_whatsapp_action(state: &mut State) {
             state.whatsapp_qr.clear();
             state.whatsapp_notice = "WhatsApp unlinked.".into();
             state.status = "WhatsApp unlinked".into();
+            workers::publish(state);
         }
         Err(error) => state.error = error,
     }

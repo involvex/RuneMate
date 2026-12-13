@@ -1,11 +1,12 @@
 //! Provider, sync, Telegram, WhatsApp, MCP, and widget switches.
 
-use rune::{El, col, row};
+use rune::{El, col, row, text};
 use rune_kit::{Button, Kit, Switch, TextArea, TextInput};
+use runemate_core::qr_matrix;
 
 use crate::State;
 use crate::actions::{self, Widget};
-use crate::ui::chrome;
+use crate::ui::chrome::{self, FONT_QR};
 
 pub fn page(state: &State, kit: &Kit) -> El {
     let device = TextInput::new(&state.device_name)
@@ -186,6 +187,28 @@ pub fn page(state: &State, kit: &Kit) -> El {
     } else {
         state.whatsapp_qr.clone()
     };
+    let wa_matrix = qr_matrix(&state.whatsapp_qr);
+
+    let mut whatsapp = col()
+        .w_full()
+        .gap(4.0)
+        .child(chrome::section_title(kit, "WhatsApp"))
+        .child(chrome::muted(
+            kit,
+            "Personal WhatsApp Web (own number, not Business). Unofficial; can violate WhatsApp terms and risk a ban. Session stays next to secrets.json. Link starts the desktop bridge; Settings follows whatsapp.session.json for the live QR.",
+        ))
+        .child(chrome::muted(kit, &wa_qr).key("wa-qr"));
+    if let Some(matrix) = wa_matrix {
+        whatsapp = whatsapp.child(
+            text(matrix)
+                .font(FONT_QR)
+                .color(kit.c.text_base)
+                .key("wa-qr-matrix"),
+        );
+    }
+    whatsapp = whatsapp
+        .child(chrome::muted(kit, &state.whatsapp_notice))
+        .child(row().gap(8.0).child(wa_link).child(wa_confirm).child(wa_unlink));
 
     chrome::page(
         kit,
@@ -247,14 +270,7 @@ pub fn page(state: &State, kit: &Kit) -> El {
                 "Official Bot API. Inbound text is answered by the selected agent.",
             ))
             .child(telegram)
-            .child(chrome::section_title(kit, "WhatsApp"))
-            .child(chrome::muted(
-                kit,
-                "Personal WhatsApp Web (own number, not Business). Unofficial; can violate WhatsApp terms and risk a ban. Session stays next to secrets.json.",
-            ))
-            .child(chrome::muted(kit, &wa_qr).key("wa-qr"))
-            .child(chrome::muted(kit, &state.whatsapp_notice))
-            .child(row().gap(8.0).child(wa_link).child(wa_confirm).child(wa_unlink))
+            .child(whatsapp)
             .child(chrome::section_title(kit, "MCP"))
             .child(mcp)
             .child(args)

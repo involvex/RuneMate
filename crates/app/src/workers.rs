@@ -148,6 +148,10 @@ pub fn spawn(handle: AppHandle<State>) {
             match rx.recv_timeout(std::time::Duration::from_secs(2)) {
                 Ok(job) => run_job(&handle, job),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let session = runemate_core::load_session();
+                    handle.update(move |state, _| {
+                        actions::apply_whatsapp_session(state, session);
+                    });
                     run_job(&handle, Job::TelegramPoll);
                     run_job(&handle, Job::WhatsAppPoll);
                     let out = poll_output();
