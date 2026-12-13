@@ -136,6 +136,11 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .on_press(|state: &mut State| actions::list_mcp(state))
         .build(kit)
         .key("list-mcp");
+    let mcp_approval = Switch::new(state.world.settings.mcp_require_approval)
+        .label("Require chat approval for MCP tools")
+        .on_toggle(|state: &mut State| actions::toggle_mcp_require_approval(state))
+        .build(kit)
+        .key("mcp-require-approval");
     let wa_link = Button::new("Link WhatsApp")
         .on_press(|state: &mut State| actions::link_whatsapp(state))
         .build(kit)
@@ -151,7 +156,7 @@ pub fn page(state: &State, kit: &Kit) -> El {
     if state.mcp_tools.is_empty() {
         tools = tools.child(chrome::muted(
             kit,
-            "No MCP tools yet. On desktop, save an MCP command — tools refresh on save and at startup. Chat, Telegram, and WhatsApp share them.",
+            "No MCP tools yet. On desktop, save an MCP command — tools refresh on save and at startup. Chat waits for Approve/Deny when approval is on; Telegram and WhatsApp deny tools until you turn approval off.",
         ));
     }
     for tool in &state.mcp_tools {
@@ -274,6 +279,7 @@ pub fn page(state: &State, kit: &Kit) -> El {
             .child(chrome::section_title(kit, "MCP"))
             .child(mcp)
             .child(args)
+            .child(mcp_approval)
             .child(list)
             .child(tools)
             .child(save),

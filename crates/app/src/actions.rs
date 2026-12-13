@@ -98,6 +98,7 @@ pub fn finish_chat(
 ) {
     state.busy = false;
     state.stream.clear();
+    clear_pending_mcp(state);
     if let Some(error) = error {
         state.error = error.clone();
         push_trace(state, &thread_id, "model error", &error, "error");
@@ -727,6 +728,42 @@ pub fn finish_mcp_call(state: &mut State, name: String, result: Result<String, S
     refresh(state);
 }
 
+/// Shown by the chat worker before an MCP tool runs when approval is required.
+pub fn request_mcp_approval(state: &mut State, name: String, arguments: String) {
+    state.pending_mcp = Some(crate::PendingMcp { name, arguments });
+    state.status = "Approve MCP tool?".into();
+    state.error.clear();
+}
+
+pub fn approve_mcp(state: &mut State) {
+    if state.pending_mcp.is_none() {
+        return;
+    }
+    state.pending_mcp = None;
+    state.status = "Running MCP tool".into();
+    workers::resolve_mcp_approval(true);
+}
+
+pub fn deny_mcp(state: &mut State) {
+    if state.pending_mcp.is_none() {
+        return;
+    }
+    state.pending_mcp = None;
+    state.status = "MCP tool denied".into();
+    workers::resolve_mcp_approval(false);
+}
+
+pub fn toggle_mcp_require_approval(state: &mut State) {
+    let mut settings = draft_settings(state);
+    settings.mcp_require_approval = !settings.mcp_require_approval;
+    commit_settings(state, settings);
+    state.status = if state.world.settings.mcp_require_approval {
+        "MCP chat approval on".into()
+    } else {
+        "MCP chat approval off".into()
+    };
+}
+
 pub fn save_settings(state: &mut State) {
     remember_settings(state);
     state.status = "Settings saved".into();
@@ -904,21 +941,30 @@ fn dispatch_chat(state: &mut State, messages: Vec<ChatMessage>, thread_id: Strin
     };
     state.busy = true;
     state.error.clear();
+    state.pending_mcp = None;
     state.status = if summary {
         "Summarizing".into()
     } else {
         "Waiting for the model".into()
     };
     let mcp_command = state.mcp_command.text.clone();
+    let require_approval = state.world.settings.mcp_require_approval;
     if !workers::enqueue(Job::Chat {
         request,
         thread_id,
         summary,
         mcp_command,
+        require_approval,
     }) {
         state.busy = false;
         state.status = "Ready".into();
         state.error = native_only();
+    }
+}
+
+fn clear_pending_mcp(state: &mut State) {
+    if state.pending_mcp.take().is_some() {
+        workers::resolve_mcp_approval(false);
     }
 }
 

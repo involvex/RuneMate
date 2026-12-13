@@ -36,6 +36,7 @@ struct Snap {
     whatsapp: bool,
     mcp_command: String,
     mcp_tools: Vec<runemate_core::McpTool>,
+    mcp_require_approval: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -50,7 +51,12 @@ static SNAP: Mutex<Snap> = Mutex::new(Snap {
     whatsapp: false,
     mcp_command: String::new(),
     mcp_tools: Vec::new(),
+    mcp_require_approval: true,
 });
+
+/// Oneslot filled by the chat worker while it waits for Approve / Deny.
+#[cfg(not(target_arch = "wasm32"))]
+static MCP_APPROVAL: Mutex<Option<std::sync::mpsc::Sender<bool>>> = Mutex::new(None);
 
 /// Built on every target so a failed enqueue can show the desktop-only error.
 /// Only the native `run_job` reads the fields; wasm drops the job in `enqueue`.
@@ -61,6 +67,7 @@ pub enum Job {
         thread_id: String,
         summary: bool,
         mcp_command: String,
+        require_approval: bool,
     },
     ImportSkill {
         url: String,
@@ -131,9 +138,26 @@ pub fn publish(state: &State) {
             whatsapp: runemate_core::load_session().linked,
             mcp_command: state.mcp_command.text.clone(),
             mcp_tools: state.mcp_tools.clone(),
+            mcp_require_approval: state.world.settings.mcp_require_approval,
         };
         if let Ok(mut slot) = SNAP.lock() {
             *slot = snap;
+        }
+    }
+}
+
+/// Resolve a pending chat MCP approval. No-op when nothing is waiting.
+pub fn resolve_mcp_approval(approved: bool) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = approved;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Ok(mut slot) = MCP_APPROVAL.lock() {
+            if let Some(tx) = slot.take() {
+                let _ = tx.send(approved);
+            }
         }
     }
 }
@@ -189,7 +213,15 @@ fn run_job(handle: &AppHandle<State>, job: Job) {
             thread_id,
             summary,
             mcp_command,
-        } => run_chat(handle, request, thread_id, summary, mcp_command),
+            require_approval,
+        } => run_chat(
+            handle,
+            request,
+            thread_id,
+            summary,
+            mcp_command,
+            require_approval,
+        ),
         Job::ImportSkill { url, spec } => {
             let body = fetch_text(&url);
             handle.update(move |state, _| actions::finish_import(state, spec, body));
@@ -269,9 +301,11 @@ fn run_chat(
     thread_id: String,
     summary: bool,
     mcp_command: String,
+    require_approval: bool,
 ) {
     let stream = handle.clone();
     let command = mcp_command.clone();
+    let approval_handle = handle.clone();
     let outcome = run_turn(
         request.messages.clone(),
         &request.tools.clone(),
@@ -291,10 +325,12 @@ fn run_chat(
         },
         move |name, arguments| {
             if command.trim().is_empty() {
-                Err("no MCP command configured".into())
-            } else {
-                call_tool(&command, name, arguments)
+                return Err("no MCP command configured".into());
             }
+            if require_approval && !wait_for_mcp_approval(&approval_handle, name, arguments) {
+                return Err("denied by user".into());
+            }
+            call_tool(&command, name, arguments)
         },
     );
     handle.update(move |state, _| match outcome {
@@ -310,6 +346,19 @@ fn run_chat(
     });
 }
 
+/// Blocks the chat worker until the UI taps Approve or Deny.
+#[cfg(not(target_arch = "wasm32"))]
+fn wait_for_mcp_approval(handle: &AppHandle<State>, name: &str, arguments: &str) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Ok(mut slot) = MCP_APPROVAL.lock() {
+        *slot = Some(tx);
+    }
+    let name = name.to_string();
+    let arguments = arguments.to_string();
+    handle.update(move |state, _| actions::request_mcp_approval(state, name, arguments));
+    rx.recv().unwrap_or(false)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn empty_snap() -> Snap {
     Snap {
@@ -323,6 +372,7 @@ fn empty_snap() -> Snap {
         whatsapp: false,
         mcp_command: String::new(),
         mcp_tools: Vec::new(),
+        mcp_require_approval: true,
     }
 }
 
@@ -341,6 +391,7 @@ fn channel_reply(snap: &Snap, system: &str, inbound: &str) -> Result<(String, Ve
         litert_model_path: snap.litert_model_path.clone(),
     };
     let command = snap.mcp_command.clone();
+    let require_approval = snap.mcp_require_approval;
     run_turn(
         request.messages.clone(),
         &request.tools.clone(),
@@ -355,10 +406,12 @@ fn channel_reply(snap: &Snap, system: &str, inbound: &str) -> Result<(String, Ve
         },
         move |name, arguments| {
             if command.trim().is_empty() {
-                Err("no MCP command configured".into())
-            } else {
-                call_tool(&command, name, arguments)
+                return Err("no MCP command configured".into());
             }
+            if require_approval {
+                return Err("denied: MCP tools need in-app approval".into());
+            }
+            call_tool(&command, name, arguments)
         },
     )
 }
