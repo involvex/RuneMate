@@ -85,11 +85,18 @@ pub fn tools_from_message(value: &Value) -> Vec<McpTool> {
 }
 
 pub fn tool_result_text(value: &Value) -> String {
-    value
-        .pointer("/result/content/0/text")
-        .and_then(|text| text.as_str())
-        .map(|text| text.to_string())
-        .unwrap_or_else(|| value.to_string())
+    let Some(content) = value.pointer("/result/content").and_then(|v| v.as_array()) else {
+        return value.to_string();
+    };
+    let texts: Vec<&str> = content
+        .iter()
+        .filter_map(|block| block.get("text").and_then(|t| t.as_str()))
+        .collect();
+    if texts.is_empty() {
+        value.to_string()
+    } else {
+        texts.concat()
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -118,7 +125,7 @@ pub fn list_tools(command: &str) -> Result<Vec<McpTool>, String> {
 pub fn call_tool(command: &str, name: &str, arguments: &str) -> Result<String, String> {
     let args: Value = serde_json::from_str(arguments).unwrap_or(json!({}));
     let mut session = Session::spawn(command)?;
-    session.request(
+    let init = session.request(
         "initialize",
         json!({
             "protocolVersion": "2024-11-05",
@@ -126,6 +133,9 @@ pub fn call_tool(command: &str, name: &str, arguments: &str) -> Result<String, S
             "clientInfo": { "name": "runemate", "version": "0.1.0" }
         }),
     )?;
+    if init.get("error").is_some() {
+        return Err(init.to_string());
+    }
     session.notify("notifications/initialized", json!({}))?;
     let result = session.request("tools/call", json!({ "name": name, "arguments": args }))?;
     if let Some(err) = result.get("error") {
@@ -273,6 +283,40 @@ mod tests {
     }
 
     #[test]
+    fn tool_result_text_concatenates_all_text_blocks() {
+        let value = json!({
+            "result": {
+                "content": [
+                    {"type": "text", "text": "hello"},
+                    {"type": "text", "text": " "},
+                    {"type": "text", "text": "world"}
+                ]
+            }
+        });
+        assert_eq!(tool_result_text(&value), "hello world");
+    }
+
+    #[test]
+    fn tool_result_text_skips_non_text_blocks() {
+        let value = json!({
+            "result": {
+                "content": [
+                    {"type": "image", "data": "abc", "mimeType": "image/png"},
+                    {"type": "text", "text": "only-this"},
+                    {"type": "resource", "resource": {"uri": "file://x"}}
+                ]
+            }
+        });
+        assert_eq!(tool_result_text(&value), "only-this");
+    }
+
+    #[test]
+    fn tool_result_text_falls_back_when_no_text() {
+        let value = json!({"result": {"content": [{"type": "image", "data": "abc"}]}});
+        assert_eq!(tool_result_text(&value), value.to_string());
+    }
+
+    #[test]
     fn read_frame_decodes_a_small_message() {
         let framed = frame_message(r#"{"ok":true}"#);
         let mut cursor = std::io::Cursor::new(framed);
@@ -339,5 +383,61 @@ while True:
         let tools = list_tools(&command).unwrap();
         assert_eq!(tools[0].name, "echo");
         assert_eq!(call_tool(&command, "echo", "{}").unwrap(), "pong");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn call_tool_surfaces_initialize_error() {
+        let path = std::env::temp_dir().join("runemate-mcp-init-fail.py");
+        std::fs::write(
+            &path,
+            r#"
+import json, sys
+called = {"tools_call": 0}
+def read_msg():
+    length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if line in (b"",):
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        text = line.decode().strip()
+        if text.lower().startswith("content-length:"):
+            length = int(text.split(":", 1)[1].strip())
+    if length is None:
+        return None
+    return json.loads(sys.stdin.buffer.read(length).decode())
+def write(obj):
+    body = json.dumps(obj).encode()
+    sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+    sys.stdout.buffer.flush()
+while True:
+    msg = read_msg()
+    if not msg:
+        break
+    method = msg.get("method")
+    if method == "initialize":
+        write({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32000,"message":"nope"}})
+    elif method == "notifications/initialized":
+        continue
+    elif method == "tools/call":
+        called["tools_call"] += 1
+        write({"jsonrpc":"2.0","id":msg["id"],"result":{"content":[{"type":"text","text":"should-not-run"}]}})
+    else:
+        break
+"#,
+        )
+        .unwrap();
+        let command = format!("python3 {}", path.display());
+        let err = call_tool(&command, "echo", "{}").unwrap_err();
+        assert!(
+            err.contains("nope"),
+            "expected initialize error message, got {err}"
+        );
+        assert!(
+            !err.contains("should-not-run"),
+            "tools/call must not run after initialize error"
+        );
     }
 }

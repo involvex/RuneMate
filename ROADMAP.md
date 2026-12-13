@@ -2,7 +2,6 @@
 
 ## Now
 
-- [ ] MCP results concatenate all text blocks; initialize errors surface from call_tool
 - [ ] Preflight provider/model validation in dispatch_chat before flipping busy and enqueuing (add app test for empty base)
 - [ ] Ack the sync outbox only after POST and GET both succeed (POST is idempotent by event id; fake-server test for a failing GET)
 - [ ] Keep export/import bundle actions out of the event log: separate capture-secrets from commit-settings (remember_settings currently appends a SETTINGS event)
@@ -49,6 +48,7 @@
 
 ## Done
 
+- [x] MCP results concatenate all text blocks; initialize errors surface from call_tool
 - [x] Bound the MCP Content-Length before allocating the read buffer (untrusted MCP server can request a huge allocation)
 - [x] Bound the SSE tool-call index before resize (untrusted model output can request a huge allocation)
 - [x] UTF-8-safe terminal output truncation and a per-command output cursor (no panic on multibyte output, no stale text)
