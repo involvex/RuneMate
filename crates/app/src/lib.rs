@@ -58,6 +58,7 @@ pub struct State {
     pub pending_mcp: Option<PendingMcp>,
     pub command_out: String,
     pub composer: TextEdit,
+    pub thread_title: TextEdit,
     pub skill_name: TextEdit,
     pub skill_body: TextEdit,
     pub skill_import: TextEdit,
@@ -136,6 +137,12 @@ impl State {
         let agent_memory_scope = active
             .map(|agent| agent.memory_scope.clone())
             .unwrap_or_else(|| "all".into());
+        let thread_title = world
+            .threads
+            .iter()
+            .find(|thread| thread.id == settings.active_thread_id)
+            .map(|thread| thread.title.clone())
+            .unwrap_or_default();
         let wa = runemate_core::load_session();
         let state = Self {
             screen: Screen::Workspace,
@@ -157,6 +164,7 @@ impl State {
             pending_mcp: None,
             command_out: String::new(),
             composer: TextEdit::new(""),
+            thread_title: TextEdit::new(thread_title),
             skill_name: TextEdit::new(
                 skill
                     .as_ref()
@@ -281,6 +289,8 @@ mod tests {
         assert!(rt.find("widget-agent").is_some());
         assert!(rt.find("thread-item-0").is_some());
         assert!(rt.find("new-thread").is_some());
+        assert!(rt.find("thread-title").is_some());
+        assert!(rt.find("rename-thread").is_some());
         assert!(rt.find("nav-toggle").is_none());
     }
 
@@ -347,6 +357,52 @@ mod tests {
         assert!(active.starts_with("thread-"));
         assert_eq!(open_count, 2);
         assert!(!archived);
+    }
+
+    #[test]
+    fn workspace_renames_the_active_thread() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        assert!(rt.find("thread-title").is_some());
+        assert!(rt.find("rename-thread").is_some());
+        rt.update(|state, _| {
+            assert_eq!(state.thread_title.text, "Today");
+            state.thread_title = rune::TextEdit::new("Morning focus");
+            actions::rename_thread(state);
+        });
+        let mut title = String::new();
+        let mut field = String::new();
+        rt.update(|state, _| {
+            title = state
+                .world
+                .threads
+                .iter()
+                .find(|thread| thread.id == state.world.settings.active_thread_id)
+                .map(|thread| thread.title.clone())
+                .unwrap_or_default();
+            field = state.thread_title.text.clone();
+        });
+        assert_eq!(title, "Morning focus");
+        assert_eq!(field, "Morning focus");
+        tap(&mut rt, "new-thread");
+        rt.update(|state, _| {
+            field = state.thread_title.text.clone();
+            state.thread_title = rune::TextEdit::new("  ");
+            actions::rename_thread(state);
+        });
+        assert_eq!(field, "Thread 2");
+        rt.update(|state, _| {
+            title = state
+                .world
+                .threads
+                .iter()
+                .find(|thread| thread.id == state.world.settings.active_thread_id)
+                .map(|thread| thread.title.clone())
+                .unwrap_or_default();
+            field = state.thread_title.text.clone();
+        });
+        assert_eq!(title, "Untitled");
+        assert_eq!(field, "Untitled");
     }
 
     #[test]

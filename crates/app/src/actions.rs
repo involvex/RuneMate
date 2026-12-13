@@ -60,6 +60,7 @@ pub fn select_thread(state: &mut State, id: &str) {
     let mut settings = state.world.settings.clone();
     settings.active_thread_id = id.to_string();
     commit_settings(state, settings);
+    load_thread_title(state);
 }
 
 pub fn new_thread(state: &mut State) {
@@ -72,12 +73,13 @@ pub fn new_thread(state: &mut State) {
         .filter(|thread| !thread.archived)
         .count()
         + 1;
+    let title = format!("Thread {n}");
     state.log.append(
         THREAD,
         to_json(&Thread {
             id: id.clone(),
             agent_id,
-            title: format!("Thread {n}"),
+            title: title.clone(),
             archived: false,
         }),
     );
@@ -86,6 +88,7 @@ pub fn new_thread(state: &mut State) {
     state.log.append(SETTINGS, to_json(&settings));
     state.status = "Thread added".into();
     refresh(state);
+    state.thread_title = TextEdit::new(title);
 }
 
 pub fn archive_thread(state: &mut State, id: &str) {
@@ -120,6 +123,7 @@ pub fn archive_thread(state: &mut State, id: &str) {
     }
     state.status = "Thread archived".into();
     refresh(state);
+    load_thread_title(state);
 }
 
 pub fn restore_thread(state: &mut State, id: &str) {
@@ -135,6 +139,7 @@ pub fn restore_thread(state: &mut State, id: &str) {
     if !thread.archived {
         return;
     }
+    let title = thread.title.clone();
     state.log.append(
         THREAD,
         to_json(&Thread {
@@ -147,6 +152,46 @@ pub fn restore_thread(state: &mut State, id: &str) {
     state.log.append(SETTINGS, to_json(&settings));
     state.status = "Thread restored".into();
     refresh(state);
+    state.thread_title = TextEdit::new(title);
+}
+
+pub fn rename_thread(state: &mut State) {
+    let id = state.world.settings.active_thread_id.clone();
+    if id.is_empty() {
+        state.error = "Select a thread to rename.".into();
+        return;
+    }
+    let Some(thread) = state
+        .world
+        .threads
+        .iter()
+        .find(|thread| thread.id == id)
+        .cloned()
+    else {
+        return;
+    };
+    if thread.archived {
+        state.error = "Restore the thread before renaming it.".into();
+        return;
+    }
+    let title = {
+        let title = state.thread_title.text.trim();
+        if title.is_empty() {
+            "Untitled".to_string()
+        } else {
+            title.to_string()
+        }
+    };
+    state.log.append(
+        THREAD,
+        to_json(&Thread {
+            title: title.clone(),
+            ..thread
+        }),
+    );
+    state.status = "Thread renamed".into();
+    refresh(state);
+    state.thread_title = TextEdit::new(title);
 }
 
 pub fn send(state: &mut State) {
@@ -1158,6 +1203,17 @@ fn draft_settings(state: &State) -> runemate_core::Settings {
 fn commit_settings(state: &mut State, settings: runemate_core::Settings) {
     state.log.append(SETTINGS, to_json(&settings));
     refresh(state);
+}
+
+fn load_thread_title(state: &mut State) {
+    let title = state
+        .world
+        .threads
+        .iter()
+        .find(|thread| thread.id == state.world.settings.active_thread_id)
+        .map(|thread| thread.title.as_str())
+        .unwrap_or("");
+    state.thread_title = TextEdit::new(title);
 }
 
 fn refresh(state: &mut State) {

@@ -1,7 +1,7 @@
 //! Agent thread, composer, and the home widgets.
 
 use rune::{El, ScrollSpec, col, row, text};
-use rune_kit::{Button, Kit, TextArea};
+use rune_kit::{Button, Kit, TextArea, TextInput};
 
 use crate::State;
 use crate::actions;
@@ -118,7 +118,29 @@ fn pickers(state: &State, kit: &Kit) -> El {
             .build(kit)
             .key("new-thread"),
     );
-    let mut stack = col().w_full().gap(6.0).child(agents).child(threads);
+    let title = TextInput::new(&state.thread_title)
+        .label("Thread title")
+        .placeholder("Today")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.thread_title)
+        .build(kit)
+        .key("thread-title");
+    let rename = Button::new("Rename")
+        .on_press(|state: &mut State| actions::rename_thread(state))
+        .build(kit)
+        .key("rename-thread");
+    let rename_row = row()
+        .key("thread-rename")
+        .w_full()
+        .gap(8.0)
+        .child(title)
+        .child(rename);
+    let mut stack = col()
+        .w_full()
+        .gap(6.0)
+        .child(agents)
+        .child(threads)
+        .child(rename_row);
     if !archived.is_empty() {
         let mut restored = row().gap(6.0).key("archived-threads");
         restored = restored.child(chrome::muted(kit, "Archived"));
