@@ -303,6 +303,47 @@ mod tests {
     }
 
     #[test]
+    fn channel_reply_records_tool_traces() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        let mut thread = String::new();
+        rt.update(|state, _| {
+            thread = state.world.settings.active_thread_id.clone();
+            actions::record_channel(
+                state,
+                &thread,
+                "Telegram 42",
+                "status?",
+                "all clear",
+                vec![
+                    runemate_core::TurnTrace {
+                        title: "model round 1".into(),
+                        detail: "1 tool call(s)".into(),
+                        level: "info".into(),
+                    },
+                    runemate_core::TurnTrace {
+                        title: "tool echo".into(),
+                        detail: "pong".into(),
+                        level: "info".into(),
+                    },
+                ],
+            );
+        });
+        let mut titles = Vec::new();
+        rt.update(|state, _| {
+            titles = state
+                .world
+                .traces
+                .iter()
+                .map(|trace| trace.title.clone())
+                .collect();
+        });
+        assert!(titles.iter().any(|title| title == "Telegram 42"));
+        assert!(titles.iter().any(|title| title == "model round 1"));
+        assert!(titles.iter().any(|title| title == "tool echo"));
+    }
+
+    #[test]
     fn settings_shows_live_whatsapp_qr_after_session_apply() {
         let mut rt = runtime();
         rt.frame(0.0);

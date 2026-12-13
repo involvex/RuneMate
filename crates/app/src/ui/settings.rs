@@ -151,7 +151,7 @@ pub fn page(state: &State, kit: &Kit) -> El {
     if state.mcp_tools.is_empty() {
         tools = tools.child(chrome::muted(
             kit,
-            "No MCP tools listed. On desktop, save a stdio command and list its tools.",
+            "No MCP tools listed. On desktop, save a stdio command and list its tools. Listed tools are available to chat, Telegram, and WhatsApp.",
         ));
     }
     for tool in &state.mcp_tools {
