@@ -113,6 +113,10 @@ pub struct Settings {
     pub sync_url: String,
     pub telegram_agent_id: String,
     pub mcp_command: String,
+    /// When true (default), in-app chat waits for Approve/Deny before each MCP tool call.
+    /// Channel replies (Telegram / WhatsApp) never prompt; they deny tools while this is on.
+    #[serde(default = "default_true")]
+    pub mcp_require_approval: bool,
     pub active_agent_id: String,
     pub active_thread_id: String,
     pub active_project_id: String,
@@ -139,6 +143,7 @@ impl Settings {
             sync_url: String::new(),
             telegram_agent_id: agent_id.into(),
             mcp_command: String::new(),
+            mcp_require_approval: true,
             active_agent_id: agent_id.into(),
             active_thread_id: thread_id.into(),
             active_project_id: String::new(),
@@ -148,6 +153,10 @@ impl Settings {
             last_summary: String::new(),
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Base URL and default model for a named provider. Unknown names stay custom.

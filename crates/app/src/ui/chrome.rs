@@ -70,13 +70,40 @@ pub fn root(state: &State, cx: &mut Cx<State>) -> El {
     }
     toolbar = toolbar
         .child(text(crate::TITLE).font(FONT_MD).color(kit.c.text_base))
-        .child(spacer())
-        .child(
-            text(status)
-                .font(FONT_UI)
-                .color(kit.c.text_muted)
-                .key("status"),
-        );
+        .child(spacer());
+    if let Some(pending) = &state.pending_mcp {
+        let args = pending.arguments.chars().take(48).collect::<String>();
+        let detail = if args.is_empty() {
+            pending.name.clone()
+        } else {
+            format!("{} · {args}", pending.name)
+        };
+        toolbar = toolbar
+            .child(
+                text(detail)
+                    .font(FONT_UI)
+                    .color(kit.c.text_muted)
+                    .key("mcp-pending"),
+            )
+            .child(
+                Button::new("Approve")
+                    .on_press(|state: &mut State| actions::approve_mcp(state))
+                    .build(&kit)
+                    .key("mcp-approve"),
+            )
+            .child(
+                Button::new("Deny")
+                    .on_press(|state: &mut State| actions::deny_mcp(state))
+                    .build(&kit)
+                    .key("mcp-deny"),
+            );
+    }
+    toolbar = toolbar.child(
+        text(status)
+            .font(FONT_UI)
+            .color(kit.c.text_muted)
+            .key("status"),
+    );
 
     let page = match state.screen {
         Screen::Workspace => workspace::page(state, &kit, is_narrow),

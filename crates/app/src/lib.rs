@@ -28,6 +28,13 @@ pub enum Screen {
     Settings,
 }
 
+/// MCP tool call waiting for Approve / Deny in the chat worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingMcp {
+    pub name: String,
+    pub arguments: String,
+}
+
 pub struct State {
     pub screen: Screen,
     /// Full-width nav sheet on narrow layouts (width under 720).
@@ -47,6 +54,8 @@ pub struct State {
     pub mcp_tools: Vec<McpTool>,
     /// MCP command string that [`Self::mcp_tools`] was listed for (desktop).
     pub mcp_listed_for: String,
+    /// Set while a chat turn waits for MCP tool approval.
+    pub pending_mcp: Option<PendingMcp>,
     pub command_out: String,
     pub composer: TextEdit,
     pub skill_name: TextEdit,
@@ -145,6 +154,7 @@ impl State {
             mcp_tools: Vec::new(),
             // MCP command string that mcp_tools was listed for (desktop).
             mcp_listed_for: String::new(),
+            pending_mcp: None,
             command_out: String::new(),
             composer: TextEdit::new(""),
             skill_name: TextEdit::new(
@@ -479,6 +489,54 @@ mod tests {
         });
         assert!(active.is_empty());
         assert!(body.is_empty());
+    }
+
+    #[test]
+    fn mcp_approval_toolbar_approves_and_denies_pending_tools() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        assert!(rt.find("mcp-approve").is_none());
+        rt.update(|state, _| {
+            actions::request_mcp_approval(
+                state,
+                "echo".into(),
+                r#"{"message":"hi"}"#.into(),
+            );
+        });
+        rt.frame(0.0);
+        assert!(rt.find("mcp-pending").is_some());
+        assert!(rt.find("mcp-approve").is_some());
+        assert!(rt.find("mcp-deny").is_some());
+        tap(&mut rt, "mcp-approve");
+        let mut pending = true;
+        let mut status = String::new();
+        rt.update(|state, _| {
+            pending = state.pending_mcp.is_some();
+            status = state.status.clone();
+        });
+        assert!(!pending);
+        assert_eq!(status, "Running MCP tool");
+        rt.update(|state, _| {
+            actions::request_mcp_approval(state, "echo".into(), "{}".into());
+        });
+        rt.frame(0.0);
+        tap(&mut rt, "mcp-deny");
+        rt.update(|state, _| {
+            pending = state.pending_mcp.is_some();
+            status = state.status.clone();
+        });
+        assert!(!pending);
+        assert_eq!(status, "MCP tool denied");
+        tap(&mut rt, "nav-settings");
+        assert!(rt.find("mcp-require-approval").is_some());
+        let mut require = false;
+        rt.update(|state, _| {
+            require = state.world.settings.mcp_require_approval;
+            actions::toggle_mcp_require_approval(state);
+        });
+        assert!(require);
+        rt.update(|state, _| require = state.world.settings.mcp_require_approval);
+        assert!(!require);
     }
 
     #[test]
