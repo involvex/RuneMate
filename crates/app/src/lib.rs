@@ -132,6 +132,11 @@ impl State {
             .iter()
             .find(|task| task.id == settings.active_task_id)
             .cloned();
+        let project = world
+            .projects
+            .iter()
+            .find(|project| project.id == settings.active_project_id)
+            .cloned();
         let active = world
             .agents
             .iter()
@@ -210,8 +215,18 @@ impl State {
             note_title: TextEdit::new(note.as_ref().map(|note| note.title.as_str()).unwrap_or("")),
             note_body: TextEdit::new(note.as_ref().map(|note| note.body.as_str()).unwrap_or("")),
             task_title: TextEdit::new(task.as_ref().map(|task| task.title.as_str()).unwrap_or("")),
-            project_name: TextEdit::new(""),
-            project_path: TextEdit::new(""),
+            project_name: TextEdit::new(
+                project
+                    .as_ref()
+                    .map(|project| project.name.as_str())
+                    .unwrap_or(""),
+            ),
+            project_path: TextEdit::new(
+                project
+                    .as_ref()
+                    .map(|project| project.path.as_str())
+                    .unwrap_or(""),
+            ),
             provider_base: TextEdit::new(settings.provider_base),
             provider_model: TextEdit::new(settings.provider_model),
             litert_model_path: TextEdit::new(settings.litert_model_path),
@@ -661,6 +676,102 @@ mod tests {
         });
         assert!(active.starts_with("task-"));
         assert_eq!(title, "Untitled");
+    }
+
+    #[test]
+    fn projects_page_opens_edits_and_clears_for_new() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        rt.update(|state, _| {
+            state.log.append(
+                runemate_core::PROJECT,
+                runemate_core::to_json(&runemate_core::Project {
+                    id: "p-notes".into(),
+                    name: "notes".into(),
+                    path: "/tmp/notes".into(),
+                }),
+            );
+            state.log.append(
+                runemate_core::PROJECT,
+                runemate_core::to_json(&runemate_core::Project {
+                    id: "p-app".into(),
+                    name: "app".into(),
+                    path: "/tmp/app".into(),
+                }),
+            );
+            state.world = state.log.world();
+        });
+        tap(&mut rt, "nav-projects");
+        assert!(rt.find("projects").is_some());
+        assert!(rt.find("project-item-0").is_some());
+        assert!(rt.find("project-item-1").is_some());
+        assert!(rt.find("project-name").is_some());
+        assert!(rt.find("project-path").is_some());
+        assert!(rt.find("save-project").is_some());
+        assert!(rt.find("new-project").is_some());
+        tap(&mut rt, "project-item-1");
+        let mut active = String::new();
+        let mut name = String::new();
+        let mut path = String::new();
+        rt.update(|state, _| {
+            active = state.world.settings.active_project_id.clone();
+            name = state.project_name.text.clone();
+            path = state.project_path.text.clone();
+        });
+        assert_eq!(active, "p-app");
+        assert_eq!(name, "app");
+        assert_eq!(path, "/tmp/app");
+        rt.update(|state, _| {
+            state.project_name = rune::TextEdit::new("RuneMate");
+            state.project_path = rune::TextEdit::new("/workspace");
+            actions::save_project(state);
+        });
+        rt.update(|state, _| {
+            name = state
+                .world
+                .projects
+                .iter()
+                .find(|project| project.id == "p-app")
+                .map(|project| project.name.clone())
+                .unwrap_or_default();
+            path = state
+                .world
+                .projects
+                .iter()
+                .find(|project| project.id == "p-app")
+                .map(|project| project.path.clone())
+                .unwrap_or_default();
+            active = state.project_name.text.clone();
+        });
+        assert_eq!(name, "RuneMate");
+        assert_eq!(path, "/workspace");
+        assert_eq!(active, "RuneMate");
+        tap(&mut rt, "new-project");
+        rt.update(|state, _| {
+            active = state.world.settings.active_project_id.clone();
+            name = state.project_name.text.clone();
+            path = state.project_path.text.clone();
+            state.project_name = rune::TextEdit::new("  ");
+            state.project_path = rune::TextEdit::new("/tmp/blank");
+            actions::save_project(state);
+        });
+        assert!(active.is_empty());
+        assert!(name.is_empty());
+        assert!(path.is_empty());
+        rt.update(|state, _| {
+            active = state.world.settings.active_project_id.clone();
+            name = state
+                .world
+                .projects
+                .iter()
+                .find(|project| project.id == active)
+                .map(|project| project.name.clone())
+                .unwrap_or_default();
+            path = state.project_path.text.clone();
+        });
+        assert!(active.starts_with("project-"));
+        assert_eq!(name, "Untitled");
+        assert_eq!(path, "/tmp/blank");
     }
 
     #[test]
