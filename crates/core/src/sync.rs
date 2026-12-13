@@ -79,13 +79,21 @@ pub fn sync_against(log: &mut Log, passphrase: &str, hub: &mut Hub) -> Result<Sy
     })
 }
 
+const BUNDLE_VERSION: u64 = 1;
+
 pub fn export_bundle(log: &Log, passphrase: &str) -> Result<String, String> {
     let items = seal_events(passphrase, &log.events)?;
-    serde_json::to_string_pretty(&json!({ "v": 1, "items": items })).map_err(|err| err.to_string())
+    serde_json::to_string_pretty(&json!({ "v": BUNDLE_VERSION, "items": items }))
+        .map_err(|err| err.to_string())
 }
 
 pub fn import_bundle(log: &mut Log, passphrase: &str, json_text: &str) -> Result<usize, String> {
     let value: Value = serde_json::from_str(json_text).map_err(|err| err.to_string())?;
+    match value.get("v").and_then(Value::as_u64) {
+        Some(BUNDLE_VERSION) => {}
+        Some(other) => return Err(format!("unsupported bundle version {other}")),
+        None => return Err("unsupported bundle version".into()),
+    }
     let items: Vec<Envelope> =
         serde_json::from_value(value.get("items").cloned().unwrap_or(Value::Null))
             .map_err(|err| err.to_string())?;
@@ -333,6 +341,20 @@ mod tests {
                 .any(|m| m.text == "secret plan alpha")
         );
         assert!(import_bundle(&mut Log::empty("x"), "wrong", &bundle).is_err());
+    }
+
+    #[test]
+    fn import_bundle_rejects_unknown_version() {
+        let err = import_bundle(&mut Log::empty("x"), "phrase", r#"{"v":2,"items":[]}"#)
+            .expect_err("v:2 must fail");
+        assert!(err.contains("unsupported bundle version"));
+
+        let err = import_bundle(&mut Log::empty("x"), "phrase", r#"{"items":[]}"#)
+            .expect_err("missing v must fail");
+        assert!(err.contains("unsupported bundle version"));
+
+        let added = import_bundle(&mut Log::empty("x"), "phrase", r#"{"v":1,"items":[]}"#).unwrap();
+        assert_eq!(added, 0);
     }
 
     #[test]
