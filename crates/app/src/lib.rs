@@ -59,6 +59,7 @@ pub struct State {
     pub command_out: String,
     pub composer: TextEdit,
     pub thread_title: TextEdit,
+    pub agent_name: TextEdit,
     pub skill_name: TextEdit,
     pub skill_body: TextEdit,
     pub skill_import: TextEdit,
@@ -137,6 +138,9 @@ impl State {
         let agent_memory_scope = active
             .map(|agent| agent.memory_scope.clone())
             .unwrap_or_else(|| "all".into());
+        let agent_name = active
+            .map(|agent| agent.name.clone())
+            .unwrap_or_default();
         let thread_title = world
             .threads
             .iter()
@@ -165,6 +169,7 @@ impl State {
             command_out: String::new(),
             composer: TextEdit::new(""),
             thread_title: TextEdit::new(thread_title),
+            agent_name: TextEdit::new(agent_name),
             skill_name: TextEdit::new(
                 skill
                     .as_ref()
@@ -287,6 +292,10 @@ mod tests {
         assert!(rt.find("workspace").is_some());
         assert!(rt.find("empty-thread").is_some());
         assert!(rt.find("widget-agent").is_some());
+        assert!(rt.find("agent-item-0").is_some());
+        assert!(rt.find("new-agent").is_some());
+        assert!(rt.find("agent-name").is_some());
+        assert!(rt.find("rename-agent").is_some());
         assert!(rt.find("thread-item-0").is_some());
         assert!(rt.find("new-thread").is_some());
         assert!(rt.find("thread-title").is_some());
@@ -357,6 +366,57 @@ mod tests {
         assert!(active.starts_with("thread-"));
         assert_eq!(open_count, 2);
         assert!(!archived);
+    }
+
+    #[test]
+    fn workspace_agent_picker_marks_creates_and_renames() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        assert!(rt.find("agent-item-0").is_some());
+        assert!(rt.find("new-agent").is_some());
+        assert!(rt.find("agent-name").is_some());
+        assert!(rt.find("rename-agent").is_some());
+        rt.update(|state, _| {
+            assert_eq!(state.agent_name.text, "Mate");
+            assert_eq!(state.world.settings.active_agent_id, "mate");
+        });
+        tap(&mut rt, "new-agent");
+        let mut active = String::new();
+        let mut name = String::new();
+        let mut count = 0usize;
+        rt.update(|state, _| {
+            active = state.world.settings.active_agent_id.clone();
+            name = state.agent_name.text.clone();
+            count = state.world.agents.len();
+        });
+        assert!(active.starts_with("agent-"));
+        assert_eq!(name, "New agent");
+        assert_eq!(count, 2);
+        rt.frame(0.0);
+        assert!(rt.find("agent-item-1").is_some());
+        rt.update(|state, _| {
+            state.agent_name = rune::TextEdit::new("Research");
+            actions::rename_agent(state);
+        });
+        rt.update(|state, _| {
+            name = state
+                .world
+                .agents
+                .iter()
+                .find(|agent| agent.id == state.world.settings.active_agent_id)
+                .map(|agent| agent.name.clone())
+                .unwrap_or_default();
+            active = state.agent_name.text.clone();
+        });
+        assert_eq!(name, "Research");
+        assert_eq!(active, "Research");
+        tap(&mut rt, "agent-item-0");
+        rt.update(|state, _| {
+            active = state.world.settings.active_agent_id.clone();
+            name = state.agent_name.text.clone();
+        });
+        assert_eq!(active, "mate");
+        assert_eq!(name, "Mate");
     }
 
     #[test]

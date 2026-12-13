@@ -250,13 +250,6 @@ fn nav_list(state: &State, kit: &Kit, tall: bool) -> El {
             Screen::Settings,
             tall,
         ))
-        .child(spacer())
-        .child(
-            Button::new("New agent")
-                .on_press(|state: &mut State| actions::new_agent(state))
-                .build(kit)
-                .key("new-agent"),
-        )
 }
 
 fn nav(

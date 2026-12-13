@@ -50,10 +50,46 @@ pub fn select_agent(state: &mut State, id: &str) {
         .cloned();
     commit_settings(state, settings);
     if let Some(agent) = agent {
+        state.agent_name = TextEdit::new(agent.name);
         state.agent_base = TextEdit::new(agent.provider_base);
         state.agent_model = TextEdit::new(agent.model);
         state.agent_memory_scope = TextEdit::new(agent.memory_scope);
     }
+}
+
+pub fn rename_agent(state: &mut State) {
+    let id = state.world.settings.active_agent_id.clone();
+    if id.is_empty() {
+        state.error = "Select an agent to rename.".into();
+        return;
+    }
+    let Some(agent) = state
+        .world
+        .agents
+        .iter()
+        .find(|agent| agent.id == id)
+        .cloned()
+    else {
+        return;
+    };
+    let name = {
+        let name = state.agent_name.text.trim();
+        if name.is_empty() {
+            "Untitled".to_string()
+        } else {
+            name.to_string()
+        }
+    };
+    state.log.append(
+        runemate_core::AGENT,
+        to_json(&Agent {
+            name: name.clone(),
+            ..agent
+        }),
+    );
+    state.status = "Agent renamed".into();
+    refresh(state);
+    state.agent_name = TextEdit::new(name);
 }
 
 pub fn select_thread(state: &mut State, id: &str) {
@@ -1004,11 +1040,12 @@ pub fn import_now(state: &mut State) {
 
 pub fn new_agent(state: &mut State) {
     let id = format!("agent-{}", state.log.lamport + 1);
+    let name = "New agent".to_string();
     state.log.append(
         runemate_core::AGENT,
         to_json(&Agent {
             id: id.clone(),
-            name: "New agent".into(),
+            name: name.clone(),
             system: "You are a focused helper inside RuneMate.".into(),
             model: String::new(),
             provider_base: String::new(),
@@ -1018,7 +1055,9 @@ pub fn new_agent(state: &mut State) {
     );
     let mut settings = state.world.settings.clone();
     settings.active_agent_id = id;
+    settings.telegram_agent_id = settings.active_agent_id.clone();
     state.log.append(SETTINGS, to_json(&settings));
+    state.agent_name = TextEdit::new(name);
     state.agent_base = TextEdit::new("");
     state.agent_model = TextEdit::new("");
     state.agent_memory_scope = TextEdit::new("all");
