@@ -2,8 +2,6 @@
 
 ## Now
 
-- [ ] UTF-8-safe terminal output truncation and a per-command output cursor (no panic on multibyte output, no stale text)
-- [ ] Windows-safe untracked diff (NUL instead of /dev/null) plus diff_file tests
 - [ ] Bound the SSE tool-call index before resize (untrusted model output can request a huge allocation)
 - [ ] MCP results concatenate all text blocks; initialize errors surface from call_tool
 - [ ] Atomic log/secrets writes via temp file + rename (crash cannot leave truncated JSON)
@@ -39,6 +37,8 @@
 
 ## Done
 
+- [x] UTF-8-safe terminal output truncation and a per-command output cursor (no panic on multibyte output, no stale text)
+- [x] Windows-safe untracked diff (NUL instead of /dev/null) plus diff_file tests
 - [x] Bundle import rejects unknown "v" (export writes v:1, import ignores it)
 - [x] Direct event-log tests for fold order, duplicate ids, settings last-write-wins, merge and outbox invariants (model.rs, log.rs)
 - [x] Hermetic tests: temp RUNEMATE_HOME and no WhatsApp bridge/network during cargo test (fixes the QR test that fails against a real ~/.runemate)
