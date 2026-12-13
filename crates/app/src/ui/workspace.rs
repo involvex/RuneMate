@@ -74,17 +74,67 @@ fn pickers(state: &State, kit: &Kit) -> El {
                 .build(kit),
         );
     }
+    let open: Vec<_> = state
+        .world
+        .threads
+        .iter()
+        .filter(|thread| !thread.archived)
+        .collect();
+    let archived: Vec<_> = state
+        .world
+        .threads
+        .iter()
+        .filter(|thread| thread.archived)
+        .collect();
     let mut threads = row().gap(6.0).key("threads");
-    for thread in &state.world.threads {
+    if open.is_empty() {
+        threads = threads.child(chrome::muted(
+            kit,
+            "No open threads. New starts one, or restore an archived thread below.",
+        ));
+    }
+    for (index, thread) in open.iter().enumerate() {
         let id = thread.id.clone();
-        let label = thread.title.clone();
+        let archive_id = thread.id.clone();
+        let is_active = state.world.settings.active_thread_id == thread.id;
+        let select = if is_active { "active" } else { "open" };
+        let label = format!("{} · {select}", thread.title);
         threads = threads.child(
             Button::new(label)
                 .on_press(move |state: &mut State| actions::select_thread(state, &id))
-                .build(kit),
+                .build(kit)
+                .key(format!("thread-item-{index}")),
+        );
+        threads = threads.child(
+            Button::new("Archive")
+                .on_press(move |state: &mut State| actions::archive_thread(state, &archive_id))
+                .build(kit)
+                .key(format!("archive-thread-{index}")),
         );
     }
-    col().w_full().gap(6.0).child(agents).child(threads)
+    threads = threads.child(
+        Button::new("New thread")
+            .on_press(|state: &mut State| actions::new_thread(state))
+            .build(kit)
+            .key("new-thread"),
+    );
+    let mut stack = col().w_full().gap(6.0).child(agents).child(threads);
+    if !archived.is_empty() {
+        let mut restored = row().gap(6.0).key("archived-threads");
+        restored = restored.child(chrome::muted(kit, "Archived"));
+        for (index, thread) in archived.iter().enumerate() {
+            let id = thread.id.clone();
+            let label = format!("Restore · {}", thread.title);
+            restored = restored.child(
+                Button::new(label)
+                    .on_press(move |state: &mut State| actions::restore_thread(state, &id))
+                    .build(kit)
+                    .key(format!("restore-thread-{index}")),
+            );
+        }
+        stack = stack.child(restored);
+    }
+    stack
 }
 
 fn widgets(state: &State, kit: &Kit, narrow: bool) -> El {

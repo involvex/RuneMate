@@ -41,6 +41,9 @@ pub struct Thread {
     pub id: String,
     pub agent_id: String,
     pub title: String,
+    /// Soft-hide from the workspace picker; messages and traces stay in the log.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

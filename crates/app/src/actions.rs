@@ -4,9 +4,9 @@ use rune::TextEdit;
 use rune_kit::diff::DiffState;
 use runemate_core::{
     Agent, ChatMessage, ChatRequest, GitStatus, MEMORY, MESSAGE, McpTool, MemoryNote, Message,
-    NOTE, Note, PROJECT, Project, SETTINGS, SKILL, Skill, TASK, TRACE, Task, Trace, TurnTrace,
-    assemble, daily_summary_request, export_bundle, github_raw_url, import_bundle, save_log,
-    save_secrets, to_json,
+    NOTE, Note, PROJECT, Project, SETTINGS, SKILL, Skill, TASK, THREAD, TRACE, Task, Thread, Trace,
+    TurnTrace, assemble, daily_summary_request, export_bundle, github_raw_url, import_bundle,
+    save_log, save_secrets, to_json,
 };
 
 use crate::Screen;
@@ -60,6 +60,93 @@ pub fn select_thread(state: &mut State, id: &str) {
     let mut settings = state.world.settings.clone();
     settings.active_thread_id = id.to_string();
     commit_settings(state, settings);
+}
+
+pub fn new_thread(state: &mut State) {
+    let id = format!("thread-{}", state.log.lamport + 1);
+    let agent_id = state.world.settings.active_agent_id.clone();
+    let n = state
+        .world
+        .threads
+        .iter()
+        .filter(|thread| !thread.archived)
+        .count()
+        + 1;
+    state.log.append(
+        THREAD,
+        to_json(&Thread {
+            id: id.clone(),
+            agent_id,
+            title: format!("Thread {n}"),
+            archived: false,
+        }),
+    );
+    let mut settings = state.world.settings.clone();
+    settings.active_thread_id = id;
+    state.log.append(SETTINGS, to_json(&settings));
+    state.status = "Thread added".into();
+    refresh(state);
+}
+
+pub fn archive_thread(state: &mut State, id: &str) {
+    let Some(thread) = state
+        .world
+        .threads
+        .iter()
+        .find(|thread| thread.id == id)
+        .cloned()
+    else {
+        return;
+    };
+    let was_active = state.world.settings.active_thread_id == id;
+    state.log.append(
+        THREAD,
+        to_json(&Thread {
+            archived: true,
+            ..thread
+        }),
+    );
+    if was_active {
+        let next = state
+            .world
+            .threads
+            .iter()
+            .find(|thread| thread.id != id && !thread.archived)
+            .map(|thread| thread.id.clone())
+            .unwrap_or_default();
+        let mut settings = state.world.settings.clone();
+        settings.active_thread_id = next;
+        state.log.append(SETTINGS, to_json(&settings));
+    }
+    state.status = "Thread archived".into();
+    refresh(state);
+}
+
+pub fn restore_thread(state: &mut State, id: &str) {
+    let Some(thread) = state
+        .world
+        .threads
+        .iter()
+        .find(|thread| thread.id == id)
+        .cloned()
+    else {
+        return;
+    };
+    if !thread.archived {
+        return;
+    }
+    state.log.append(
+        THREAD,
+        to_json(&Thread {
+            archived: false,
+            ..thread
+        }),
+    );
+    let mut settings = state.world.settings.clone();
+    settings.active_thread_id = id.to_string();
+    state.log.append(SETTINGS, to_json(&settings));
+    state.status = "Thread restored".into();
+    refresh(state);
 }
 
 pub fn send(state: &mut State) {
