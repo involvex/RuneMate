@@ -535,22 +535,58 @@ pub fn save_note(state: &mut State) {
     refresh(state);
 }
 
-pub fn add_task(state: &mut State) {
-    let title = state.task_title.text.trim().to_string();
-    if title.is_empty() {
-        return;
+pub fn open_task(state: &mut State, id: &str) {
+    let mut settings = state.world.settings.clone();
+    settings.active_task_id = id.to_string();
+    if let Some(task) = state.world.tasks.iter().find(|task| task.id == id) {
+        state.task_title = TextEdit::new(task.title.clone());
     }
+    commit_settings(state, settings);
+}
+
+pub fn new_task(state: &mut State) {
+    let mut settings = state.world.settings.clone();
+    settings.active_task_id.clear();
+    state.task_title = TextEdit::new("");
+    commit_settings(state, settings);
+    state.status = "New task".into();
+}
+
+pub fn save_task(state: &mut State) {
+    let id = if state.world.settings.active_task_id.is_empty() {
+        format!("task-{}", state.log.lamport + 1)
+    } else {
+        state.world.settings.active_task_id.clone()
+    };
+    let title = {
+        let title = state.task_title.text.trim();
+        if title.is_empty() {
+            "Untitled".to_string()
+        } else {
+            title.to_string()
+        }
+    };
+    let done = state
+        .world
+        .tasks
+        .iter()
+        .find(|task| task.id == id)
+        .map(|task| task.done)
+        .unwrap_or(false);
     state.log.append(
         TASK,
         to_json(&Task {
-            id: format!("task-{}", state.log.lamport + 1),
-            title,
-            done: false,
+            id: id.clone(),
+            title: title.clone(),
+            done,
         }),
     );
-    state.task_title = TextEdit::new("");
-    state.status = "Task added".into();
+    let mut settings = state.world.settings.clone();
+    settings.active_task_id = id;
+    state.log.append(SETTINGS, to_json(&settings));
+    state.status = "Task saved".into();
     refresh(state);
+    state.task_title = TextEdit::new(title);
 }
 
 pub fn toggle_task(state: &mut State, id: &str) {
@@ -565,6 +601,11 @@ pub fn toggle_task(state: &mut State, id: &str) {
         }),
     );
     refresh(state);
+    if state.world.settings.active_task_id == id {
+        if let Some(task) = state.world.tasks.iter().find(|task| task.id == id) {
+            state.task_title = TextEdit::new(task.title.clone());
+        }
+    }
 }
 
 pub fn add_project(state: &mut State) {
