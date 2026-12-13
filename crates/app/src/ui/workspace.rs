@@ -8,8 +8,46 @@ use crate::actions;
 use crate::ui::chrome::{self, FONT_UI, FONT_UI_SEMIBOLD};
 
 pub fn page(state: &State, kit: &Kit, narrow: bool) -> El {
-    let widgets = widgets(state, kit, narrow);
-    let thread = thread(state, kit);
+    let chat_hint = format!("{} · {}", state.active_agent_name(), thread_title(state));
+    chrome::page(
+        kit,
+        "workspace",
+        col()
+            .w_full()
+            .h_full()
+            .gap(16.0)
+            .child(chrome::section(
+                kit,
+                "workspace-widgets",
+                "Widgets",
+                Some("Cards toggled in Settings. Narrow stacks them; wide keeps a row."),
+                vec![widgets(state, kit, narrow)],
+            ))
+            .child(chrome::section(
+                kit,
+                "workspace-agent",
+                "Agent",
+                Some("Pick the active agent, rename it, or edit the system prompt."),
+                vec![agent_block(state, kit)],
+            ))
+            .child(chrome::section(
+                kit,
+                "workspace-threads",
+                "Threads",
+                Some("Open threads for the workspace. Archive hides them; Restore brings them back."),
+                vec![threads_block(state, kit)],
+            ))
+            .child(chrome::section(
+                kit,
+                "workspace-chat",
+                "Chat",
+                Some(chat_hint.as_str()),
+                vec![thread(state, kit), composer_block(state, kit, narrow)],
+            )),
+    )
+}
+
+fn composer_block(state: &State, kit: &Kit, narrow: bool) -> El {
     let composer = TextArea::new(&state.composer)
         .label("Message")
         .placeholder("Ask Mate, or leave a task for the daily summary")
@@ -28,7 +66,7 @@ pub fn page(state: &State, kit: &Kit, narrow: bool) -> El {
         .build(kit)
         .key("summarize");
 
-    let composer_block = if narrow {
+    if narrow {
         col()
             .key("composer-block")
             .w_full()
@@ -43,27 +81,10 @@ pub fn page(state: &State, kit: &Kit, narrow: bool) -> El {
             .child(composer)
             .child(send)
             .child(summarize)
-    };
-
-    chrome::page(
-        kit,
-        "workspace",
-        col()
-            .w_full()
-            .h_full()
-            .gap(12.0)
-            .child(widgets)
-            .child(pickers(state, kit))
-            .child(chrome::section_title(
-                kit,
-                &format!("{} · {}", state.active_agent_name(), thread_title(state)),
-            ))
-            .child(thread)
-            .child(composer_block),
-    )
+    }
 }
 
-fn pickers(state: &State, kit: &Kit) -> El {
+fn agent_block(state: &State, kit: &Kit) -> El {
     let mut agents = row().gap(6.0).key("agents");
     if state.world.agents.is_empty() {
         agents = agents.child(chrome::muted(
@@ -124,6 +145,15 @@ fn pickers(state: &State, kit: &Kit) -> El {
         .gap(8.0)
         .child(agent_system)
         .child(save_system);
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(agents)
+        .child(agent_rename)
+        .child(agent_system_block)
+}
+
+fn threads_block(state: &State, kit: &Kit) -> El {
     let open: Vec<_> = state
         .world
         .threads
@@ -187,10 +217,7 @@ fn pickers(state: &State, kit: &Kit) -> El {
         .child(rename);
     let mut stack = col()
         .w_full()
-        .gap(6.0)
-        .child(agents)
-        .child(agent_rename)
-        .child(agent_system_block)
+        .gap(8.0)
         .child(threads)
         .child(rename_row);
     if !archived.is_empty() {

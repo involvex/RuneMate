@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Workspace sectioning (keyed Widgets/Agent/Threads/Chat sections)
 - [x] Traces page polish (keyed Traces/Terminal sections; Clear soft-hides active thread)
 - [x] Settings section polish (keyed Device/Provider/Agent/Widgets/Sync/Backup/Channels/MCP; active presets)
 - [x] Interactive agent system prompt editor (workspace TextArea + Save system prompt)

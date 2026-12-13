@@ -315,16 +315,28 @@ mod tests {
         assert!(rt.find("sidebar").is_some());
         assert!(rt.find("content").is_some());
         assert!(rt.find("workspace").is_some());
-        assert!(rt.find("empty-thread").is_some());
-        assert!(rt.find("widget-agent").is_some());
-        assert!(rt.find("agent-item-0").is_some());
-        assert!(rt.find("new-agent").is_some());
-        assert!(rt.find("agent-name").is_some());
-        assert!(rt.find("rename-agent").is_some());
-        assert!(rt.find("thread-item-0").is_some());
-        assert!(rt.find("new-thread").is_some());
-        assert!(rt.find("thread-title").is_some());
-        assert!(rt.find("rename-thread").is_some());
+        for key in [
+            "workspace-widgets",
+            "workspace-agent",
+            "workspace-threads",
+            "workspace-chat",
+            "empty-thread",
+            "widget-agent",
+            "agent-item-0",
+            "new-agent",
+            "agent-name",
+            "rename-agent",
+            "agent-system",
+            "save-agent-system",
+            "thread-item-0",
+            "new-thread",
+            "thread-title",
+            "rename-thread",
+            "composer",
+            "send",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
         assert!(rt.find("nav-toggle").is_none());
     }
 
