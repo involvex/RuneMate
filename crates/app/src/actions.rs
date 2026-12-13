@@ -727,6 +727,7 @@ pub fn record_telegram(
     inbound: String,
     reply: String,
     offset: i64,
+    traces: Vec<TurnTrace>,
 ) {
     let thread = state.world.settings.active_thread_id.clone();
     record_channel(
@@ -735,6 +736,7 @@ pub fn record_telegram(
         &format!("Telegram {chat_id}"),
         &inbound,
         &reply,
+        traces,
     );
     state.log.telegram_offset = offset;
     persist(state);
@@ -746,6 +748,7 @@ pub fn record_channel(
     source: &str,
     inbound: &str,
     reply: &str,
+    traces: Vec<TurnTrace>,
 ) {
     push_message(
         state,
@@ -757,6 +760,9 @@ pub fn record_channel(
         push_message(state, thread, "assistant", reply);
     }
     push_trace(state, thread, source, inbound, "info");
+    for trace in traces {
+        push_trace(state, thread, &trace.title, &trace.detail, &trace.level);
+    }
     refresh(state);
 }
 

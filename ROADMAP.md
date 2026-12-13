@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Channel MCP tools (Telegram / WhatsApp replies share the chat 4-round tool loop + traces)
 - [x] Projects git file picker (select any changed file for the diff pane)
 - [x] Generative LLM .tflite tokenizer path (sibling vocab / tokenizer.json encode→invoke→decode)
 - [x] ConPTY / Unix PTY terminal session with ANSI/CR sanitization for the traces pane

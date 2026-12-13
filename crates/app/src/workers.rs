@@ -34,6 +34,8 @@ struct Snap {
     litert_model_path: String,
     agent_ready: bool,
     whatsapp: bool,
+    mcp_command: String,
+    mcp_tools: Vec<runemate_core::McpTool>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -46,6 +48,8 @@ static SNAP: Mutex<Snap> = Mutex::new(Snap {
     litert_model_path: String::new(),
     agent_ready: false,
     whatsapp: false,
+    mcp_command: String::new(),
+    mcp_tools: Vec::new(),
 });
 
 /// Built on every target so a failed enqueue can show the desktop-only error.
@@ -125,6 +129,8 @@ pub fn publish(state: &State) {
             litert_model_path: state.world.settings.litert_model_path.clone(),
             agent_ready: !state.world.settings.active_agent_id.is_empty(),
             whatsapp: runemate_core::load_session().linked,
+            mcp_command: state.mcp_command.text.clone(),
+            mcp_tools: state.mcp_tools.clone(),
         };
         if let Ok(mut slot) = SNAP.lock() {
             *slot = snap;
@@ -303,8 +309,8 @@ fn run_chat(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn poll_telegram(handle: &AppHandle<State>) {
-    let snap = SNAP.lock().ok().map(|snap| snap.clone()).unwrap_or(Snap {
+fn empty_snap() -> Snap {
+    Snap {
         token: String::new(),
         offset: 0,
         base: String::new(),
@@ -313,7 +319,51 @@ fn poll_telegram(handle: &AppHandle<State>) {
         litert_model_path: String::new(),
         agent_ready: false,
         whatsapp: false,
-    });
+        mcp_command: String::new(),
+        mcp_tools: Vec::new(),
+    }
+}
+
+/// Same 4-round MCP tool loop as in-app chat, used by Telegram / WhatsApp replies.
+#[cfg(not(target_arch = "wasm32"))]
+fn channel_reply(snap: &Snap, system: &str, inbound: &str) -> Result<(String, Vec<runemate_core::TurnTrace>), String> {
+    let request = ChatRequest {
+        base_url: snap.base.clone(),
+        api_key: snap.api_key.clone(),
+        model: snap.model.clone(),
+        messages: vec![
+            runemate_core::ChatMessage::system(system),
+            runemate_core::ChatMessage::user(inbound),
+        ],
+        tools: snap.mcp_tools.clone(),
+        litert_model_path: snap.litert_model_path.clone(),
+    };
+    let command = snap.mcp_command.clone();
+    run_turn(
+        request.messages.clone(),
+        &request.tools.clone(),
+        {
+            let request = request.clone();
+            move |messages, tools| {
+                let mut partial = request.clone();
+                partial.messages = messages.to_vec();
+                partial.tools = tools.to_vec();
+                post_chat_with(&partial, |_| {})
+            }
+        },
+        move |name, arguments| {
+            if command.trim().is_empty() {
+                Err("no MCP command configured".into())
+            } else {
+                call_tool(&command, name, arguments)
+            }
+        },
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn poll_telegram(handle: &AppHandle<State>) {
+    let snap = SNAP.lock().ok().map(|snap| snap.clone()).unwrap_or_else(empty_snap);
     if snap.token.is_empty() || !snap.agent_ready || snap.base.is_empty() || snap.model.is_empty() {
         return;
     }
@@ -329,29 +379,19 @@ fn poll_telegram(handle: &AppHandle<State>) {
         let update_id = update.update_id;
         let chat_id = update.chat_id;
         let inbound = update.text;
-        let request = ChatRequest {
-            base_url: snap.base.clone(),
-            api_key: snap.api_key.clone(),
-            model: snap.model.clone(),
-            messages: vec![
-                runemate_core::ChatMessage::system(
-                    "You are Mate. Reply briefly to this Telegram message.",
-                ),
-                runemate_core::ChatMessage::user(inbound.clone()),
-            ],
-            tools: Vec::new(),
-            litert_model_path: snap.litert_model_path.clone(),
-        };
-        match post_chat_with(&request, |_| {}) {
-            Ok(done) => {
-                let text = done.text;
+        match channel_reply(
+            &snap,
+            "You are Mate. Reply briefly to this Telegram message.",
+            &inbound,
+        ) {
+            Ok((text, traces)) => {
                 if let Err(error) = send_message(&snap.token, chat_id, &text) {
                     handle.update(move |state, _| state.error = error);
                 } else {
                     let next = offset.max(update_id + 1);
                     offset = next;
                     handle.update(move |state, _| {
-                        actions::record_telegram(state, chat_id, inbound, text, next);
+                        actions::record_telegram(state, chat_id, inbound, text, next, traces);
                     });
                 }
             }
@@ -364,16 +404,7 @@ fn poll_telegram(handle: &AppHandle<State>) {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn poll_whatsapp(handle: &AppHandle<State>) {
-    let snap = SNAP.lock().ok().map(|snap| snap.clone()).unwrap_or(Snap {
-        token: String::new(),
-        offset: 0,
-        base: String::new(),
-        model: String::new(),
-        api_key: String::new(),
-        litert_model_path: String::new(),
-        agent_ready: false,
-        whatsapp: false,
-    });
+    let snap = SNAP.lock().ok().map(|snap| snap.clone()).unwrap_or_else(empty_snap);
     if !snap.whatsapp || !snap.agent_ready || snap.base.is_empty() || snap.model.is_empty() {
         return;
     }
@@ -381,22 +412,12 @@ fn poll_whatsapp(handle: &AppHandle<State>) {
         return;
     };
     for item in items {
-        let request = ChatRequest {
-            base_url: snap.base.clone(),
-            api_key: snap.api_key.clone(),
-            model: snap.model.clone(),
-            messages: vec![
-                runemate_core::ChatMessage::system(
-                    "You are Mate. Reply briefly to this WhatsApp message.",
-                ),
-                runemate_core::ChatMessage::user(item.text.clone()),
-            ],
-            tools: Vec::new(),
-            litert_model_path: snap.litert_model_path.clone(),
-        };
-        match post_chat_with(&request, |_| {}) {
-            Ok(done) => {
-                let text = done.text;
+        match channel_reply(
+            &snap,
+            "You are Mate. Reply briefly to this WhatsApp message.",
+            &item.text,
+        ) {
+            Ok((text, traces)) => {
                 if let Err(error) = send_whatsapp(&item.chat_id, &text) {
                     handle.update(move |state, _| state.error = error);
                 } else {
@@ -410,6 +431,7 @@ fn poll_whatsapp(handle: &AppHandle<State>) {
                             &format!("WhatsApp {chat_id}"),
                             &inbound,
                             &text,
+                            traces,
                         );
                     });
                 }
