@@ -1157,10 +1157,80 @@ mod tests {
     }
 
     #[test]
+    fn settings_page_sections_presets_and_saves() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        tap(&mut rt, "nav-settings");
+        for key in [
+            "settings-device",
+            "settings-provider",
+            "settings-active-agent",
+            "settings-widgets",
+            "settings-sync",
+            "settings-backup",
+            "settings-channels",
+            "settings-mcp",
+            "device-name",
+            "save-settings",
+            "save-settings-bottom",
+            "preset-ollama",
+            "provider-model",
+            "agent-model",
+            "save-agent-provider",
+            "widget-toggle-summary",
+            "sync-url",
+            "telegram-token",
+            "wa-link",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        rt.update(|state, _| {
+            assert_eq!(state.world.settings.provider_preset, "ollama");
+            state.device_name = rune::TextEdit::new("desk-one");
+            state.agent_base = rune::TextEdit::new("http://127.0.0.1:1234/v1");
+            state.agent_model = rune::TextEdit::new("local-model");
+            actions::save_settings(state);
+            actions::set_agent_provider(state);
+        });
+        let mut device = String::new();
+        let mut agent_base = String::new();
+        let mut agent_model = String::new();
+        rt.update(|state, _| {
+            device = state.world.settings.device_name.clone();
+            let agent = state
+                .world
+                .agents
+                .iter()
+                .find(|agent| agent.id == state.world.settings.active_agent_id)
+                .cloned();
+            agent_base = agent
+                .as_ref()
+                .map(|agent| agent.provider_base.clone())
+                .unwrap_or_default();
+            agent_model = agent
+                .as_ref()
+                .map(|agent| agent.model.clone())
+                .unwrap_or_default();
+        });
+        assert_eq!(device, "desk-one");
+        assert_eq!(agent_base, "http://127.0.0.1:1234/v1");
+        assert_eq!(agent_model, "local-model");
+        tap(&mut rt, "preset-openai");
+        let mut preset = String::new();
+        rt.update(|state, _| {
+            preset = state.world.settings.provider_preset.clone();
+        });
+        assert_eq!(preset, "openai");
+        rt.frame(0.0);
+        assert!(rt.find("preset-openai").is_some());
+    }
+
+    #[test]
     fn settings_shows_live_whatsapp_qr_after_session_apply() {
         let mut rt = runtime();
         rt.frame(0.0);
         tap(&mut rt, "nav-settings");
+        assert!(rt.find("settings-channels").is_some());
         assert!(rt.find("wa-qr").is_some());
         assert!(rt.find("wa-qr-matrix").is_none());
         rt.update(|state, _| {
