@@ -108,6 +108,25 @@ pub fn skills(state: &State, kit: &Kit) -> El {
 }
 
 pub fn memory(state: &State, kit: &Kit) -> El {
+    let agent_name = state.active_agent_name();
+    let scope = state
+        .world
+        .agents
+        .iter()
+        .find(|agent| agent.id == state.world.settings.active_agent_id)
+        .map(|agent| agent.memory_scope.clone())
+        .unwrap_or_else(|| "all".into());
+    let scope_field = TextInput::new(&state.agent_memory_scope)
+        .label("Active agent memory scope")
+        .placeholder("all, or a tag such as rust")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.agent_memory_scope)
+        .build(kit)
+        .key("agent-memory-scope");
+    let save_scope = Button::new("Save scope")
+        .on_press(|state: &mut State| actions::set_agent_memory_scope(state))
+        .build(kit)
+        .key("save-memory-scope");
     let title = TextInput::new(&state.memory_title)
         .label("Title")
         .placeholder("Editor")
@@ -131,20 +150,42 @@ pub fn memory(state: &State, kit: &Kit) -> El {
         .on_press(|state: &mut State| actions::save_memory(state))
         .build(kit)
         .key("save-memory");
+    let fresh = Button::new("New memory")
+        .on_press(|state: &mut State| actions::new_memory(state))
+        .build(kit)
+        .key("new-memory");
     let mut known = col().w_full().gap(4.0);
     if state.world.memories.is_empty() {
         known = known.child(chrome::muted(
             kit,
-            "Memory is empty. Mate includes every memory while its scope is “all”.",
+            &format!(
+                "Memory is empty. {agent_name} includes every memory while its scope is “all”, or only memories tagged with the scope."
+            ),
+        ));
+    } else {
+        known = known.child(chrome::muted(
+            kit,
+            &format!("Scope “{scope}” filters what {agent_name} sees in the system prompt."),
         ));
     }
-    for memory in &state.world.memories {
+    for (index, memory) in state.world.memories.iter().enumerate() {
+        let id = memory.id.clone();
+        let is_active = state.world.settings.active_memory_id == memory.id;
+        let in_scope = scope == "all" || memory.tags.iter().any(|tag| tag == &scope);
+        let mark = if in_scope { "in" } else { "out" };
+        let select = if is_active { "editing" } else { "open" };
         let tags = if memory.tags.is_empty() {
             "untagged".to_string()
         } else {
             memory.tags.join(", ")
         };
-        known = known.child(chrome::muted(kit, &format!("{} · {tags}", memory.title)));
+        let label = format!("{mark} · {} · {tags} · {select}", memory.title);
+        known = known.child(
+            Button::new(label)
+                .on_press(move |state: &mut State| actions::open_memory(state, &id))
+                .build(kit)
+                .key(format!("memory-item-{index}")),
+        );
     }
     chrome::page(
         kit,
@@ -154,10 +195,12 @@ pub fn memory(state: &State, kit: &Kit) -> El {
             .h_full()
             .gap(10.0)
             .child(chrome::section_title(kit, "Memory"))
+            .child(scope_field)
+            .child(save_scope)
             .child(title)
             .child(tags)
             .child(body)
-            .child(save)
+            .child(row().gap(8.0).child(save).child(fresh))
             .child(known),
     )
 }
