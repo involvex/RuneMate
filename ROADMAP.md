@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Interactive agent picker polish (active/open marks, New agent, Rename agent)
 - [x] Interactive Threads rename (title field + Rename for the active open thread)
 - [x] Interactive Threads create + archive (picker marks active; Restore for archived)
 - [x] Interactive Notes open/edit + New blank editor (list marks editing/open; live markdown preview)

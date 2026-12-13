@@ -65,15 +65,47 @@ pub fn page(state: &State, kit: &Kit, narrow: bool) -> El {
 
 fn pickers(state: &State, kit: &Kit) -> El {
     let mut agents = row().gap(6.0).key("agents");
-    for agent in &state.world.agents {
+    if state.world.agents.is_empty() {
+        agents = agents.child(chrome::muted(
+            kit,
+            "No agents yet. New agent starts one you can rename below.",
+        ));
+    }
+    for (index, agent) in state.world.agents.iter().enumerate() {
         let id = agent.id.clone();
-        let label = agent.name.clone();
+        let is_active = state.world.settings.active_agent_id == agent.id;
+        let select = if is_active { "active" } else { "open" };
+        let label = format!("{} · {select}", agent.name);
         agents = agents.child(
             Button::new(label)
                 .on_press(move |state: &mut State| actions::select_agent(state, &id))
-                .build(kit),
+                .build(kit)
+                .key(format!("agent-item-{index}")),
         );
     }
+    agents = agents.child(
+        Button::new("New agent")
+            .on_press(|state: &mut State| actions::new_agent(state))
+            .build(kit)
+            .key("new-agent"),
+    );
+    let agent_name = TextInput::new(&state.agent_name)
+        .label("Agent name")
+        .placeholder("Mate")
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.agent_name)
+        .build(kit)
+        .key("agent-name");
+    let rename_agent = Button::new("Rename agent")
+        .on_press(|state: &mut State| actions::rename_agent(state))
+        .build(kit)
+        .key("rename-agent");
+    let agent_rename = row()
+        .key("agent-rename")
+        .w_full()
+        .gap(8.0)
+        .child(agent_name)
+        .child(rename_agent);
     let open: Vec<_> = state
         .world
         .threads
@@ -139,6 +171,7 @@ fn pickers(state: &State, kit: &Kit) -> El {
         .w_full()
         .gap(6.0)
         .child(agents)
+        .child(agent_rename)
         .child(threads)
         .child(rename_row);
     if !archived.is_empty() {
