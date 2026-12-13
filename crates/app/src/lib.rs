@@ -191,6 +191,7 @@ rune::android_main!(start);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actions;
     use rune::{Env, Runtime};
 
     fn runtime() -> Runtime<State> {
@@ -256,6 +257,33 @@ mod tests {
         assert!(rt.find("settings").is_some());
         tap(&mut rt, "nav-tasks");
         assert!(rt.find("tasks").is_some());
+    }
+
+    #[test]
+    fn settings_shows_live_whatsapp_qr_after_session_apply() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        tap(&mut rt, "nav-settings");
+        assert!(rt.find("wa-qr").is_some());
+        assert!(rt.find("wa-qr-matrix").is_none());
+        rt.update(|state, _| {
+            actions::apply_whatsapp_session(
+                state,
+                runemate_core::WhatsAppSession {
+                    linked: false,
+                    qr: "2@bridge-live-qr-payload,abcdefghijklmnopqrstuvwxyz".into(),
+                    pairing_code: String::new(),
+                    notice: "Scan this QR in WhatsApp → Linked devices. Personal number only."
+                        .into(),
+                },
+            );
+        });
+        rt.frame(0.0);
+        assert!(rt.find("wa-qr").is_some());
+        assert!(rt.find("wa-qr-matrix").is_some());
+        let mut payload = String::new();
+        rt.update(|state, _| payload = state.whatsapp_qr.clone());
+        assert!(payload.starts_with("2@bridge-live-qr-payload"));
     }
 
     fn tap(rt: &mut Runtime<State>, key: &str) {

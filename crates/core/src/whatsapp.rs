@@ -48,6 +48,28 @@ pub fn load_session_from(dir: &std::path::Path) -> WhatsAppSession {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
+/// Placeholder written by [`begin_link`] before the desktop bridge replaces it.
+pub fn is_live_qr_payload(qr: &str) -> bool {
+    let qr = qr.trim();
+    !qr.is_empty() && !qr.starts_with("runemate-wa://")
+}
+
+/// Monospace QR matrix for Settings. Returns `None` for empty or placeholder payloads.
+pub fn qr_matrix(payload: &str) -> Option<String> {
+    if !is_live_qr_payload(payload) {
+        return None;
+    }
+    let code = qrcode::QrCode::new(payload.as_bytes()).ok()?;
+    Some(
+        code.render::<char>()
+            .quiet_zone(true)
+            .module_dimensions(1, 1)
+            .dark_color('█')
+            .light_color(' ')
+            .build(),
+    )
+}
+
 pub fn save_session(session: &WhatsAppSession) -> Result<(), String> {
     save_session_in(&data_dir(), session)
 }
@@ -237,6 +259,27 @@ mod tests {
         let out = std::fs::read_to_string(dir.join("whatsapp_outbox.jsonl")).unwrap();
         assert!(out.contains("reply"));
         assert!(dir.join("whatsapp.session.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rewritten_session_file_is_what_load_returns() {
+        let dir = std::env::temp_dir().join(format!("runemate-wa-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        begin_link_in(&dir).unwrap();
+        let bridge = WhatsAppSession {
+            linked: true,
+            qr: "2@bridge-live-qr-payload,abcdefghijklmnopqrstuvwxyz".into(),
+            pairing_code: String::new(),
+            notice: "WhatsApp linked on this device. Text messages only.".into(),
+        };
+        save_session_in(&dir, &bridge).unwrap();
+        let loaded = load_session_from(&dir);
+        assert_eq!(loaded, bridge);
+        assert!(is_live_qr_payload(&loaded.qr));
+        let matrix = qr_matrix(&loaded.qr).expect("live payload renders");
+        assert!(matrix.contains('█'));
+        assert!(qr_matrix("runemate-wa://link/ABCD").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

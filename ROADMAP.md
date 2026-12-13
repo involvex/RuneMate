@@ -2,7 +2,7 @@
 
 ## Now
 
-- [ ] (empty — next session: live WhatsApp QR on a personal device if desired)
+- [ ] (empty)
 
 ## Later
 
@@ -11,6 +11,7 @@
 
 ## Done
 
+- [x] Live WhatsApp QR from `whatsapp.session.json` (worker reload + mono matrix in Settings)
 - [x] Shared Rune shell for desktop, Android, and web (`runemate` binary)
 - [x] Append-only event log for agents, threads, skills, memory, notes, tasks, projects, traces
 - [x] OpenAI-compatible chat (Ollama / LM Studio presets) with a 4-round tool loop

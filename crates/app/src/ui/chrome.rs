@@ -19,6 +19,8 @@ const SPRING: Spring = Spring::new(0.28, 0.0);
 pub const FONT_UI: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
 pub const FONT_UI_SEMIBOLD: TextStyle = TextStyle::new(12.0, 600.0).lh(16.0);
 pub const FONT_MD: TextStyle = TextStyle::new(14.0, 600.0).lh(19.0).tracking(-0.05);
+/// Monospace blocks for a scannable WhatsApp QR matrix.
+pub const FONT_QR: TextStyle = TextStyle::new(6.0, 500.0).lh(7.0).mono();
 
 fn titlebar_h() -> f32 {
     if cfg!(any(target_os = "macos", target_os = "windows")) {
