@@ -315,3 +315,19 @@ pub fn muted(kit: &Kit, label: &str) -> El {
         .color(kit.c.text_muted)
         .wrap()
 }
+
+/// Keyed Settings / list block: title, optional hint, then children.
+pub fn section(kit: &Kit, key: &str, title: &str, hint: Option<&str>, children: Vec<El>) -> El {
+    let mut body = col()
+        .key(key.to_string())
+        .w_full()
+        .gap(8.0)
+        .child(section_title(kit, title));
+    if let Some(hint) = hint {
+        body = body.child(muted(kit, hint));
+    }
+    for child in children {
+        body = body.child(child);
+    }
+    body
+}
