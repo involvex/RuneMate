@@ -277,3 +277,82 @@ pub fn welcome_note() -> Note {
 pub fn to_json<T: Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(json!({}))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(id: &str, lamport: u64, kind: &str, payload: Value) -> Event {
+        Event {
+            id: id.into(),
+            device_id: "dev".into(),
+            lamport,
+            kind: kind.into(),
+            payload,
+        }
+    }
+
+    fn note(id: &str, title: &str) -> Note {
+        Note {
+            id: id.into(),
+            title: title.into(),
+            body: String::new(),
+        }
+    }
+
+    #[test]
+    fn fold_applies_by_lamport_then_id_not_input_order() {
+        let later = event("b-2", 2, NOTE, to_json(&note("n1", "later")));
+        let earlier = event("a-1", 1, NOTE, to_json(&note("n1", "earlier")));
+        // Higher lamport wins even when it appears first in the slice.
+        let world = World::fold(&[later, earlier]);
+        assert_eq!(world.notes.len(), 1);
+        assert_eq!(world.notes[0].title, "later");
+    }
+
+    #[test]
+    fn fold_skips_duplicate_event_ids() {
+        let first = event("same-id", 1, NOTE, to_json(&note("n1", "first")));
+        let duplicate = event("same-id", 2, NOTE, to_json(&note("n1", "ignored")));
+        let world = World::fold(&[first, duplicate]);
+        assert_eq!(world.notes.len(), 1);
+        assert_eq!(world.notes[0].title, "first");
+    }
+
+    #[test]
+    fn settings_last_write_wins_whole_record() {
+        let mut first = Settings::fresh("mate", "today");
+        first.device_name = "alpha".into();
+        first.provider_model = "keep-me".into();
+        let mut second = Settings::fresh("mate", "today");
+        second.device_name = "beta".into();
+        // Whole-record replace: fields not in the "intent" of the later patch
+        // still come from the later event payload, not a field-level merge.
+        second.provider_model = "replaced".into();
+        let world = World::fold(&[
+            event("s1", 1, SETTINGS, to_json(&first)),
+            event("s2", 2, SETTINGS, to_json(&second)),
+        ]);
+        assert_eq!(world.settings.device_name, "beta");
+        assert_eq!(world.settings.provider_model, "replaced");
+    }
+
+    #[test]
+    fn upsert_replaces_entity_by_domain_id() {
+        let world = World::fold(&[
+            event("e1", 1, TASK, to_json(&Task {
+                id: "t1".into(),
+                title: "open".into(),
+                done: false,
+            })),
+            event("e2", 2, TASK, to_json(&Task {
+                id: "t1".into(),
+                title: "done".into(),
+                done: true,
+            })),
+        ]);
+        assert_eq!(world.tasks.len(), 1);
+        assert!(world.tasks[0].done);
+        assert_eq!(world.tasks[0].title, "done");
+    }
+}

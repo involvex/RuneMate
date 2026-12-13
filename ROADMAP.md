@@ -2,7 +2,6 @@
 
 ## Now
 
-- [ ] Direct event-log tests for fold order, duplicate ids, settings last-write-wins, merge and outbox invariants (model.rs, log.rs)
 - [ ] Bundle import rejects unknown "v" (export writes v:1, import ignores it)
 - [ ] UTF-8-safe terminal output truncation and a per-command output cursor (no panic on multibyte output, no stale text)
 - [ ] Windows-safe untracked diff (NUL instead of /dev/null) plus diff_file tests
@@ -41,6 +40,7 @@
 
 ## Done
 
+- [x] Direct event-log tests for fold order, duplicate ids, settings last-write-wins, merge and outbox invariants (model.rs, log.rs)
 - [x] Hermetic tests: temp RUNEMATE_HOME and no WhatsApp bridge/network during cargo test (fixes the QR test that fails against a real ~/.runemate)
 - [x] Workspace sectioning (keyed Widgets/Agent/Threads/Chat sections)
 - [x] Traces page polish (keyed Traces/Terminal sections; Clear soft-hides active thread)

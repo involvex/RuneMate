@@ -101,3 +101,135 @@ impl Log {
         self.outbox.retain(|id| !ids.iter().any(|done| done == id));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{MESSAGE, Message, NOTE, Note};
+
+    fn remote(id: &str, device: &str, lamport: u64, kind: &str, payload: Value) -> Event {
+        Event {
+            id: id.into(),
+            device_id: device.into(),
+            lamport,
+            kind: kind.into(),
+            payload,
+        }
+    }
+
+    #[test]
+    fn append_queues_outbox_and_advances_lamport() {
+        let mut log = Log::empty("dev");
+        let event = log.append(
+            NOTE,
+            to_json(&Note {
+                id: "n1".into(),
+                title: "hi".into(),
+                body: String::new(),
+            }),
+        );
+        assert_eq!(event.id, "dev-1");
+        assert_eq!(log.lamport, 1);
+        assert_eq!(log.outbox, vec!["dev-1".to_string()]);
+        assert_eq!(log.outbox_events().len(), 1);
+    }
+
+    #[test]
+    fn merge_skips_duplicate_ids_and_does_not_queue_outbox() {
+        let mut log = Log::empty("local");
+        log.append(
+            MESSAGE,
+            to_json(&Message {
+                id: "m-local".into(),
+                thread_id: "today".into(),
+                role: "user".into(),
+                text: "mine".into(),
+            }),
+        );
+        let before_outbox = log.outbox.clone();
+        let remote_a = remote(
+            "remote-1",
+            "other",
+            5,
+            MESSAGE,
+            to_json(&Message {
+                id: "m-remote".into(),
+                thread_id: "today".into(),
+                role: "user".into(),
+                text: "theirs".into(),
+            }),
+        );
+        let added = log.merge(&[remote_a.clone(), remote_a]);
+        assert_eq!(added, 1);
+        assert_eq!(log.outbox, before_outbox);
+        assert_eq!(log.lamport, 5);
+        assert!(
+            log.world()
+                .messages
+                .iter()
+                .any(|m| m.text == "theirs")
+        );
+    }
+
+    #[test]
+    fn merge_sorts_by_lamport_then_id() {
+        let mut log = Log::empty("local");
+        let late = remote(
+            "z-9",
+            "b",
+            9,
+            NOTE,
+            to_json(&Note {
+                id: "n-late".into(),
+                title: "late".into(),
+                body: String::new(),
+            }),
+        );
+        let early = remote(
+            "a-2",
+            "a",
+            2,
+            NOTE,
+            to_json(&Note {
+                id: "n-early".into(),
+                title: "early".into(),
+                body: String::new(),
+            }),
+        );
+        log.merge(&[late, early]);
+        assert_eq!(
+            log.events
+                .iter()
+                .map(|e| e.lamport)
+                .collect::<Vec<_>>(),
+            vec![2, 9]
+        );
+        assert_eq!(log.events[0].id, "a-2");
+        assert_eq!(log.events[1].id, "z-9");
+    }
+
+    #[test]
+    fn ack_outbox_drops_only_named_ids() {
+        let mut log = Log::empty("dev");
+        let first = log.append(
+            NOTE,
+            to_json(&Note {
+                id: "n1".into(),
+                title: "one".into(),
+                body: String::new(),
+            }),
+        );
+        let second = log.append(
+            NOTE,
+            to_json(&Note {
+                id: "n2".into(),
+                title: "two".into(),
+                body: String::new(),
+            }),
+        );
+        log.ack_outbox(&[first.id.clone()]);
+        assert_eq!(log.outbox, vec![second.id]);
+        assert_eq!(log.outbox_events().len(), 1);
+        assert_eq!(log.outbox_events()[0].id, "dev-2");
+    }
+}
