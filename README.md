@@ -4,8 +4,8 @@ RuneMate is a local-first personal agent harness. The same Rust UI runs on deskt
 
 ## What you can do
 
-- Talk to one or more named agents. The workspace picker marks the active agent, starts a New agent, and Rename agent updates the name. Edit the system prompt on the workspace (Save system prompt); each agent also has an optional provider base URL, attached skills, and a memory scope.
-- Start a New thread on the workspace, switch with the thread picker, Rename the active title, and Archive ones you are done with (Restore brings them back). Traces stay scoped to the active thread.
+- Talk to one or more named agents. The workspace is keyed into Widgets, Agent, Threads, and Chat sections. The Agent picker marks the active agent, starts a New agent, and Rename agent updates the name. Edit the system prompt there (Save system prompt); each agent also has an optional provider base URL, attached skills, and a memory scope.
+- Start a New thread under Threads, switch with the picker, Rename the active title, and Archive ones you are done with (Restore brings them back). Chat shows the active agent · thread. Traces stay scoped to the active thread.
 - Keep skills in the app, or import `owner/repo/path` from GitHub. Open a skill to edit it; Attach / Detach toggles it on the active agent (new saves attach automatically).
 - Store memory notes with tags. Open one to edit it; set the active agent's memory scope to `all` or a tag so only matching memories enter the system prompt.
 - Write markdown notes. Open one to edit it; New clears the editor for a blank draft. Live preview renders below; fenced code uses rune-kit syntax highlighting.
