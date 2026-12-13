@@ -279,7 +279,74 @@ mod tests {
         assert!(rt.find("workspace").is_some());
         assert!(rt.find("empty-thread").is_some());
         assert!(rt.find("widget-agent").is_some());
+        assert!(rt.find("thread-item-0").is_some());
+        assert!(rt.find("new-thread").is_some());
         assert!(rt.find("nav-toggle").is_none());
+    }
+
+    #[test]
+    fn workspace_creates_and_archives_threads() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        assert!(rt.find("thread-item-0").is_some());
+        assert!(rt.find("archive-thread-0").is_some());
+        tap(&mut rt, "new-thread");
+        let mut active = String::new();
+        let mut open_count = 0usize;
+        rt.update(|state, _| {
+            active = state.world.settings.active_thread_id.clone();
+            open_count = state
+                .world
+                .threads
+                .iter()
+                .filter(|thread| !thread.archived)
+                .count();
+        });
+        assert!(active.starts_with("thread-"));
+        assert_eq!(open_count, 2);
+        rt.frame(0.0);
+        assert!(rt.find("thread-item-1").is_some());
+        // Archive the new active thread (index 1 after Today).
+        tap(&mut rt, "archive-thread-1");
+        let mut archived = false;
+        let mut restored_active = String::new();
+        rt.update(|state, _| {
+            archived = state
+                .world
+                .threads
+                .iter()
+                .any(|thread| thread.id.starts_with("thread-") && thread.archived);
+            restored_active = state.world.settings.active_thread_id.clone();
+            open_count = state
+                .world
+                .threads
+                .iter()
+                .filter(|thread| !thread.archived)
+                .count();
+        });
+        assert!(archived);
+        assert_eq!(restored_active, "today");
+        assert_eq!(open_count, 1);
+        rt.frame(0.0);
+        assert!(rt.find("restore-thread-0").is_some());
+        tap(&mut rt, "restore-thread-0");
+        rt.update(|state, _| {
+            active = state.world.settings.active_thread_id.clone();
+            open_count = state
+                .world
+                .threads
+                .iter()
+                .filter(|thread| !thread.archived)
+                .count();
+            archived = state
+                .world
+                .threads
+                .iter()
+                .any(|thread| thread.id == active && thread.archived);
+        });
+        assert!(active.starts_with("thread-"));
+        assert_eq!(open_count, 2);
+        assert!(!archived);
     }
 
     #[test]

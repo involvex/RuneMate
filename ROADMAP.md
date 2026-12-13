@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Interactive Threads create + archive (picker marks active; Restore for archived)
 - [x] Interactive Notes open/edit + New blank editor (list marks editing/open; live markdown preview)
 - [x] MCP tool approval before chat execution (toolbar Approve/Deny; channels deny while approval is on)
 - [x] Interactive Memory open/edit + active-agent memory_scope UX

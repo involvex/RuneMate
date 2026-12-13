@@ -45,6 +45,7 @@ impl Log {
             id: "today".into(),
             agent_id: "mate".into(),
             title: "Today".into(),
+            archived: false,
         };
         log.append(THREAD, to_json(&thread));
         log.append(NOTE, to_json(&welcome_note()));
