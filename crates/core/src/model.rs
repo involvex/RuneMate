@@ -98,6 +98,9 @@ pub struct Trace {
     pub title: String,
     pub detail: String,
     pub level: String,
+    /// Soft-hide from the Traces page and daily summary; stays in the event log.
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

@@ -1083,6 +1083,7 @@ mod tests {
                     title: "other round".into(),
                     detail: "hidden".into(),
                     level: "info".into(),
+                    hidden: false,
                 }),
             );
             state.log.append(
@@ -1093,12 +1094,16 @@ mod tests {
                     title: "active round".into(),
                     detail: "visible".into(),
                     level: "info".into(),
+                    hidden: false,
                 }),
             );
             state.world = state.log.world();
         });
         tap(&mut rt, "nav-traces");
         assert!(rt.find("traces").is_some());
+        assert!(rt.find("traces-log").is_some());
+        assert!(rt.find("traces-terminal").is_some());
+        assert!(rt.find("clear-traces").is_some());
         assert!(rt.find("trace-item-0").is_some());
         assert!(rt.find("trace-item-1").is_none());
         let mut titles = Vec::new();
@@ -1108,11 +1113,71 @@ mod tests {
                 .world
                 .traces
                 .iter()
-                .filter(|trace| trace.thread_id == thread)
+                .filter(|trace| trace.thread_id == thread && !trace.hidden)
                 .map(|trace| trace.title.clone())
                 .collect();
         });
         assert_eq!(titles, vec!["active round".to_string()]);
+    }
+
+    #[test]
+    fn traces_page_clears_active_thread_only() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        let mut active = String::new();
+        rt.update(|state, _| {
+            active = state.world.settings.active_thread_id.clone();
+            state.log.append(
+                runemate_core::TRACE,
+                runemate_core::to_json(&runemate_core::Trace {
+                    id: "trace-keep".into(),
+                    thread_id: "other-thread".into(),
+                    title: "other round".into(),
+                    detail: "keep".into(),
+                    level: "info".into(),
+                    hidden: false,
+                }),
+            );
+            state.log.append(
+                runemate_core::TRACE,
+                runemate_core::to_json(&runemate_core::Trace {
+                    id: "trace-clear".into(),
+                    thread_id: active.clone(),
+                    title: "active round".into(),
+                    detail: "clear me".into(),
+                    level: "error".into(),
+                    hidden: false,
+                }),
+            );
+            state.world = state.log.world();
+        });
+        tap(&mut rt, "nav-traces");
+        assert!(rt.find("trace-item-0").is_some());
+        tap(&mut rt, "clear-traces");
+        assert!(rt.find("trace-item-0").is_none());
+        let mut active_hidden = false;
+        let mut other_hidden = true;
+        let mut status = String::new();
+        rt.update(|state, _| {
+            status = state.status.clone();
+            active_hidden = state
+                .world
+                .traces
+                .iter()
+                .find(|trace| trace.id == "trace-clear")
+                .map(|trace| trace.hidden)
+                .unwrap_or(false);
+            other_hidden = state
+                .world
+                .traces
+                .iter()
+                .find(|trace| trace.id == "trace-keep")
+                .map(|trace| trace.hidden)
+                .unwrap_or(true);
+        });
+        assert_eq!(status, "Traces cleared");
+        assert!(active_hidden);
+        assert!(!other_hidden);
     }
 
     #[test]
