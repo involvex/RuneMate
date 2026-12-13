@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 
 use crate::mcp::McpTool;
 
+/// Cap on concurrent SSE tool-call slots. Untrusted model output can request an
+/// arbitrary `index`; without this bound, `Vec::resize` could allocate huge memory.
+const MAX_SSE_TOOL_CALLS: usize = 32;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
     pub id: String,
@@ -157,6 +161,9 @@ pub fn completion_from_sse(body: &str) -> Completion {
         if let Some(deltas) = delta.get("tool_calls").and_then(|v| v.as_array()) {
             for delta in deltas {
                 let index = delta.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
+                if index >= MAX_SSE_TOOL_CALLS {
+                    continue;
+                }
                 if calls.len() <= index {
                     calls.resize(
                         index + 1,
@@ -386,6 +393,18 @@ data: [DONE]\n";
         assert_eq!(done.tool_calls.len(), 1);
         assert_eq!(done.tool_calls[0].name, "echo");
         assert_eq!(done.tool_calls[0].arguments, "{\"q\":1}");
+    }
+
+    #[test]
+    fn ignores_oversized_sse_tool_call_index() {
+        let body = "\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":999999,\"id\":\"evil\",\"function\":{\"name\":\"bomb\",\"arguments\":\"{}\"}}]}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"echo\",\"arguments\":\"{}\"}}]}}]}\n\n\
+data: [DONE]\n";
+        let done = completion_from_sse(body);
+        assert_eq!(done.tool_calls.len(), 1);
+        assert_eq!(done.tool_calls[0].name, "echo");
+        assert_eq!(done.tool_calls[0].id, "c1");
     }
 
     #[test]

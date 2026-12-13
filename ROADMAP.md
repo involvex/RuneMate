@@ -2,7 +2,6 @@
 
 ## Now
 
-- [ ] Bound the SSE tool-call index before resize (untrusted model output can request a huge allocation)
 - [ ] Bound the MCP Content-Length before allocating the read buffer (untrusted MCP server can request a huge allocation)
 - [ ] MCP results concatenate all text blocks; initialize errors surface from call_tool
 - [ ] Preflight provider/model validation in dispatch_chat before flipping busy and enqueuing (add app test for empty base)
@@ -50,6 +49,7 @@
 
 ## Done
 
+- [x] Bound the SSE tool-call index before resize (untrusted model output can request a huge allocation)
 - [x] UTF-8-safe terminal output truncation and a per-command output cursor (no panic on multibyte output, no stale text)
 - [x] Windows-safe untracked diff (NUL instead of /dev/null) plus diff_file tests
 - [x] Bundle import rejects unknown "v" (export writes v:1, import ignores it)
