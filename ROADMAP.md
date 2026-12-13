@@ -2,7 +2,6 @@
 
 ## Now
 
-- [ ] Bound the MCP Content-Length before allocating the read buffer (untrusted MCP server can request a huge allocation)
 - [ ] MCP results concatenate all text blocks; initialize errors surface from call_tool
 - [ ] Preflight provider/model validation in dispatch_chat before flipping busy and enqueuing (add app test for empty base)
 - [ ] Ack the sync outbox only after POST and GET both succeed (POST is idempotent by event id; fake-server test for a failing GET)
@@ -30,6 +29,7 @@
 
 ## Later
 
+- [ ] Bound MCP header-line reads (read_line grows until a newline; Content-Length body is already capped)
 - [ ] Web persistence via localStorage (wasm load_log returns a fresh bootstrap every call)
 - [ ] Versioned crypto envelope (seal KDF metadata + params, v2 import path) and envelope-id sealing; requires sync-host/Worker migration
 - [ ] Field-level settings merge instead of whole-record last-write-wins
@@ -49,6 +49,7 @@
 
 ## Done
 
+- [x] Bound the MCP Content-Length before allocating the read buffer (untrusted MCP server can request a huge allocation)
 - [x] Bound the SSE tool-call index before resize (untrusted model output can request a huge allocation)
 - [x] UTF-8-safe terminal output truncation and a per-command output cursor (no panic on multibyte output, no stale text)
 - [x] Windows-safe untracked diff (NUL instead of /dev/null) plus diff_file tests

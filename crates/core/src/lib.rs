@@ -27,7 +27,8 @@ pub use git::{GitFile, GitStatus, diff_file, git_status, parse_porcelain, resolv
 pub use litert::is_litert_base;
 pub use log::Log;
 pub use mcp::{
-    McpTool, call_tool, frame_message, list_tools, tool_result_text, tools_from_message,
+    MAX_FRAME_BYTES, McpTool, call_tool, frame_message, list_tools, read_frame, tool_result_text,
+    tools_from_message,
 };
 pub use model::{
     AGENT, Agent, Event, MEMORY, MESSAGE, MemoryNote, Message, NOTE, Note, PROJECT, Project,
