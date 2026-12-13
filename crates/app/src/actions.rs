@@ -53,8 +53,23 @@ pub fn select_agent(state: &mut State, id: &str) {
         state.agent_name = TextEdit::new(agent.name);
         state.agent_base = TextEdit::new(agent.provider_base);
         state.agent_model = TextEdit::new(agent.model);
+        state.agent_system = TextEdit::new(agent.system);
         state.agent_memory_scope = TextEdit::new(agent.memory_scope);
     }
+}
+
+pub fn save_agent_system(state: &mut State) {
+    let Some(agent) = active_agent(state).cloned() else {
+        state.error = "Select an agent first".into();
+        return;
+    };
+    let system = state.agent_system.text.trim().to_string();
+    let mut next = agent;
+    next.system = system.clone();
+    state.log.append(runemate_core::AGENT, to_json(&next));
+    state.status = "System prompt saved".into();
+    refresh(state);
+    state.agent_system = TextEdit::new(system);
 }
 
 pub fn rename_agent(state: &mut State) {
@@ -1106,12 +1121,13 @@ pub fn import_now(state: &mut State) {
 pub fn new_agent(state: &mut State) {
     let id = format!("agent-{}", state.log.lamport + 1);
     let name = "New agent".to_string();
+    let system = "You are a focused helper inside RuneMate.".to_string();
     state.log.append(
         runemate_core::AGENT,
         to_json(&Agent {
             id: id.clone(),
             name: name.clone(),
-            system: "You are a focused helper inside RuneMate.".into(),
+            system: system.clone(),
             model: String::new(),
             provider_base: String::new(),
             skill_ids: Vec::new(),
@@ -1125,6 +1141,7 @@ pub fn new_agent(state: &mut State) {
     state.agent_name = TextEdit::new(name);
     state.agent_base = TextEdit::new("");
     state.agent_model = TextEdit::new("");
+    state.agent_system = TextEdit::new(system);
     state.agent_memory_scope = TextEdit::new("all");
     state.status = "Agent added".into();
     refresh(state);

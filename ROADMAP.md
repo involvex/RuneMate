@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Interactive agent system prompt editor (workspace TextArea + Save system prompt)
 - [x] Interactive Projects open/edit + New blank editor (list marks editing/open; Save name/path)
 - [x] Interactive Tasks open/edit + New blank editor (list marks editing/open; Mark done / Mark todo)
 - [x] Interactive agent picker polish (active/open marks, New agent, Rename agent)

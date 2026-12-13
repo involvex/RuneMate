@@ -106,6 +106,24 @@ fn pickers(state: &State, kit: &Kit) -> El {
         .gap(8.0)
         .child(agent_name)
         .child(rename_agent);
+    let agent_system = TextArea::new(&state.agent_system)
+        .label("System prompt")
+        .placeholder("You are a focused helper inside RuneMate.")
+        .rows(4)
+        .width(None)
+        .on_edit(|state: &mut State| &mut state.agent_system)
+        .build(kit)
+        .key("agent-system");
+    let save_system = Button::new("Save system prompt")
+        .on_press(|state: &mut State| actions::save_agent_system(state))
+        .build(kit)
+        .key("save-agent-system");
+    let agent_system_block = col()
+        .key("agent-system-block")
+        .w_full()
+        .gap(8.0)
+        .child(agent_system)
+        .child(save_system);
     let open: Vec<_> = state
         .world
         .threads
@@ -172,6 +190,7 @@ fn pickers(state: &State, kit: &Kit) -> El {
         .gap(6.0)
         .child(agents)
         .child(agent_rename)
+        .child(agent_system_block)
         .child(threads)
         .child(rename_row);
     if !archived.is_empty() {
