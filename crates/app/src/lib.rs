@@ -77,6 +77,7 @@ pub struct State {
     pub litert_model_path: TextEdit,
     pub agent_base: TextEdit,
     pub agent_model: TextEdit,
+    pub agent_system: TextEdit,
     pub api_key: TextEdit,
     pub sync_url: TextEdit,
     pub sync_bearer: TextEdit,
@@ -145,6 +146,9 @@ impl State {
             .map(|agent| agent.provider_base.clone())
             .unwrap_or_default();
         let agent_model = active.map(|agent| agent.model.clone()).unwrap_or_default();
+        let agent_system = active
+            .map(|agent| agent.system.clone())
+            .unwrap_or_default();
         let agent_memory_scope = active
             .map(|agent| agent.memory_scope.clone())
             .unwrap_or_else(|| "all".into());
@@ -232,6 +236,7 @@ impl State {
             litert_model_path: TextEdit::new(settings.litert_model_path),
             agent_base: TextEdit::new(agent_base),
             agent_model: TextEdit::new(agent_model),
+            agent_system: TextEdit::new(agent_system),
             api_key: TextEdit::new(secrets.api_key),
             sync_url: TextEdit::new(settings.sync_url),
             sync_bearer: TextEdit::new(secrets.sync_bearer),
@@ -437,6 +442,42 @@ mod tests {
         });
         assert_eq!(active, "mate");
         assert_eq!(name, "Mate");
+    }
+
+    #[test]
+    fn workspace_edits_the_active_agent_system_prompt() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        assert!(rt.find("agent-system").is_some());
+        assert!(rt.find("save-agent-system").is_some());
+        let mut system = String::new();
+        rt.update(|state, _| {
+            system = state.agent_system.text.clone();
+            assert!(system.contains("Mate"));
+            state.agent_system = rune::TextEdit::new("You are a terse research clerk.");
+            actions::save_agent_system(state);
+        });
+        rt.update(|state, _| {
+            system = state
+                .world
+                .agents
+                .iter()
+                .find(|agent| agent.id == state.world.settings.active_agent_id)
+                .map(|agent| agent.system.clone())
+                .unwrap_or_default();
+            assert_eq!(state.agent_system.text, "You are a terse research clerk.");
+        });
+        assert_eq!(system, "You are a terse research clerk.");
+        tap(&mut rt, "new-agent");
+        rt.update(|state, _| {
+            system = state.agent_system.text.clone();
+        });
+        assert_eq!(system, "You are a focused helper inside RuneMate.");
+        tap(&mut rt, "agent-item-0");
+        rt.update(|state, _| {
+            system = state.agent_system.text.clone();
+        });
+        assert_eq!(system, "You are a terse research clerk.");
     }
 
     #[test]

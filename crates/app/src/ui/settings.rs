@@ -236,7 +236,7 @@ pub fn page(state: &State, kit: &Kit) -> El {
             .child(chrome::section_title(kit, "Active agent"))
             .child(chrome::muted(
                 kit,
-                "Override the global provider for the selected agent. Empty fields inherit Settings.",
+                "Override the global provider for the selected agent. Empty fields inherit Settings. Edit the system prompt on the workspace.",
             ))
             .child(agent_base)
             .child(agent_model)
