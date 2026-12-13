@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Interactive Projects open/edit + New blank editor (list marks editing/open; Save name/path)
 - [x] Interactive Tasks open/edit + New blank editor (list marks editing/open; Mark done / Mark todo)
 - [x] Interactive agent picker polish (active/open marks, New agent, Rename agent)
 - [x] Interactive Threads rename (title field + Rename for the active open thread)

@@ -608,35 +608,59 @@ pub fn toggle_task(state: &mut State, id: &str) {
     }
 }
 
-pub fn add_project(state: &mut State) {
-    let name = state.project_name.text.trim().to_string();
+pub fn open_project(state: &mut State, id: &str) {
+    let mut settings = state.world.settings.clone();
+    settings.active_project_id = id.to_string();
+    if let Some(project) = state.world.projects.iter().find(|project| project.id == id) {
+        state.project_name = TextEdit::new(project.name.clone());
+        state.project_path = TextEdit::new(project.path.clone());
+    }
+    commit_settings(state, settings);
+}
+
+pub fn new_project(state: &mut State) {
+    let mut settings = state.world.settings.clone();
+    settings.active_project_id.clear();
+    state.project_name = TextEdit::new("");
+    state.project_path = TextEdit::new("");
+    commit_settings(state, settings);
+    state.status = "New project".into();
+}
+
+pub fn save_project(state: &mut State) {
     let path = state.project_path.text.trim().to_string();
-    if name.is_empty() || path.is_empty() {
-        state.error = "A project needs a name and a filesystem path.".into();
+    if path.is_empty() {
+        state.error = "A project needs a filesystem path.".into();
         return;
     }
-    let id = format!("project-{}", state.log.lamport + 1);
+    let name = {
+        let name = state.project_name.text.trim();
+        if name.is_empty() {
+            "Untitled".to_string()
+        } else {
+            name.to_string()
+        }
+    };
+    let id = if state.world.settings.active_project_id.is_empty() {
+        format!("project-{}", state.log.lamport + 1)
+    } else {
+        state.world.settings.active_project_id.clone()
+    };
     state.log.append(
         PROJECT,
         to_json(&Project {
             id: id.clone(),
-            name,
-            path,
+            name: name.clone(),
+            path: path.clone(),
         }),
     );
     let mut settings = state.world.settings.clone();
     settings.active_project_id = id;
     state.log.append(SETTINGS, to_json(&settings));
-    state.project_name = TextEdit::new("");
-    state.project_path = TextEdit::new("");
-    state.status = "Project added".into();
+    state.status = "Project saved".into();
     refresh(state);
-}
-
-pub fn select_project(state: &mut State, id: &str) {
-    let mut settings = state.world.settings.clone();
-    settings.active_project_id = id.to_string();
-    commit_settings(state, settings);
+    state.project_name = TextEdit::new(name);
+    state.project_path = TextEdit::new(path);
 }
 
 pub fn refresh_git(state: &mut State) {

@@ -11,7 +11,7 @@ RuneMate is a local-first personal agent harness. The same Rust UI runs on deskt
 - Write markdown notes. Open one to edit it; New clears the editor for a blank draft. Live preview renders below; fenced code uses rune-kit syntax highlighting.
 - Track tasks. Open one to edit its title; New clears the editor for a blank draft. Mark done / Mark todo flips status for the daily summary.
 - Watch a trace of model rounds and tool calls.
-- Point a project at a folder. On desktop, RuneMate reads `git status`, lists changed files, and shows the selected file in a diff view.
+- Point a project at a folder. Open one to edit its name and path; New clears the editor for a blank draft. On desktop, RuneMate reads `git status`, lists changed files, and shows the selected file in a diff view.
 - Run an interactive shell session from the Traces page (desktop). Output streams until you stop it.
 - Save an MCP stdio command; on desktop the tool list refreshes on save and at startup (or via List MCP tools). Chat turns can call those tools (up to four model rounds) and, by default, wait for Approve / Deny in the toolbar before each call. Telegram and WhatsApp share the same tools but deny them while chat approval is on — turn the Settings switch off to let channels run tools. The Traces pane shows the active thread only.
 - Sync the event log to any endpoint that speaks the HTTP contract below, or export an encrypted bundle and copy it yourself (megacmd / gws helpers included).

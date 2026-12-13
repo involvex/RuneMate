@@ -14,17 +14,23 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .placeholder("notes")
         .width(None)
         .on_edit(|state: &mut State| &mut state.project_name)
-        .build(kit);
+        .build(kit)
+        .key("project-name");
     let path = TextInput::new(&state.project_path)
         .label("Path")
         .placeholder("/home/me/src/notes")
         .width(None)
         .on_edit(|state: &mut State| &mut state.project_path)
-        .build(kit);
-    let add = Button::new("Add project")
-        .on_press(|state: &mut State| actions::add_project(state))
         .build(kit)
-        .key("add-project");
+        .key("project-path");
+    let save = Button::new("Save project")
+        .on_press(|state: &mut State| actions::save_project(state))
+        .build(kit)
+        .key("save-project");
+    let fresh = Button::new("New project")
+        .on_press(|state: &mut State| actions::new_project(state))
+        .build(kit)
+        .key("new-project");
     let refresh = Button::new("Refresh git")
         .on_press(|state: &mut State| actions::refresh_git(state))
         .build(kit)
@@ -34,21 +40,24 @@ pub fn page(state: &State, kit: &Kit) -> El {
     if state.world.projects.is_empty() {
         projects = projects.child(chrome::muted(
             kit,
-            "No projects yet. Add a folder to see its branch and diff.",
+            "No projects yet. Save a name and path above to see its branch and diff.",
+        ));
+    } else {
+        projects = projects.child(chrome::muted(
+            kit,
+            "Open a project to edit its name and path. New clears the editor for a fresh draft.",
         ));
     }
-    for project in &state.world.projects {
+    for (index, project) in state.world.projects.iter().enumerate() {
         let id = project.id.clone();
-        let selected = state.world.settings.active_project_id == project.id;
-        let label = format!(
-            "{}  {}",
-            project.name,
-            if selected { "· selected" } else { "" }
-        );
+        let is_active = state.world.settings.active_project_id == project.id;
+        let select = if is_active { "editing" } else { "open" };
+        let label = format!("{} · {select}", project.name);
         projects = projects.child(
             Button::new(label)
-                .on_press(move |state: &mut State| actions::select_project(state, &id))
-                .build(kit),
+                .on_press(move |state: &mut State| actions::open_project(state, &id))
+                .build(kit)
+                .key(format!("project-item-{index}")),
         );
     }
 
@@ -109,7 +118,7 @@ pub fn page(state: &State, kit: &Kit) -> El {
             .child(chrome::section_title(kit, "Projects"))
             .child(name)
             .child(path)
-            .child(row().gap(8.0).child(add).child(refresh))
+            .child(row().gap(8.0).child(save).child(fresh).child(refresh))
             .child(projects)
             .child(
                 text(branch)
