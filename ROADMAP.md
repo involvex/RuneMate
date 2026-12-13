@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Projects git file picker (select any changed file for the diff pane)
 - [x] Generative LLM .tflite tokenizer path (sibling vocab / tokenizer.json encode→invoke→decode)
 - [x] ConPTY / Unix PTY terminal session with ANSI/CR sanitization for the traces pane
 - [x] Live WhatsApp QR from `whatsapp.session.json` (worker reload + mono matrix in Settings)

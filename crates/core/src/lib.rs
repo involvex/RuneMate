@@ -23,7 +23,7 @@ mod whatsapp;
 pub use backup::{BackupTarget, bundle_path, pull_bundle, push_bundle, write_bundle_file};
 pub use command::{poll_output, run_command, session_alive, start_session, stop_session, write_line};
 pub use crypto::{open_sealed, seal_bytes};
-pub use git::{GitFile, GitStatus, diff_file, git_status, parse_porcelain};
+pub use git::{GitFile, GitStatus, diff_file, git_status, parse_porcelain, resolve_diff_file};
 pub use litert::is_litert_base;
 pub use log::Log;
 pub use mcp::{
