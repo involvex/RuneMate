@@ -169,6 +169,13 @@ pub fn send_text_in(dir: &std::path::Path, chat_id: &str, text: &str) -> Result<
 }
 
 fn spawn_bridge(args: &[&str]) {
+    // Unit tests must not launch Node/Baileys or touch the network.
+    // `cfg!(test)` covers `cargo test -p runemate-core`; the data-dir override
+    // covers dependent crates (`app`) that link core without `--cfg test`.
+    if cfg!(test) || crate::store::data_dir_is_overridden() {
+        let _ = args;
+        return;
+    }
     if let Ok(runner) = std::env::var("RUNEMATE_WHATSAPP") {
         let runner = runner.trim();
         if !runner.is_empty() {

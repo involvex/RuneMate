@@ -1,10 +1,13 @@
 //! Local log and secret files. Secrets are a sibling of the log and are not events.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::log::Log;
+
+static DATA_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Secrets {
@@ -15,6 +18,9 @@ pub struct Secrets {
 }
 
 pub fn data_dir() -> PathBuf {
+    if let Some(path) = DATA_DIR_OVERRIDE.get() {
+        return path.clone();
+    }
     if let Ok(path) = std::env::var("RUNEMATE_HOME") {
         if !path.is_empty() {
             return PathBuf::from(path);
@@ -24,6 +30,20 @@ pub fn data_dir() -> PathBuf {
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join(".runemate")
+}
+
+/// Point [`data_dir`] at a process-local temp home for hermetic tests.
+///
+/// Safe under `forbid(unsafe_code)` / edition 2024 (no `env::set_var`). Idempotent.
+/// Always compiled so dependent crates (`app`) can call it from their tests.
+pub fn install_test_data_dir() {
+    let dir = std::env::temp_dir().join(format!("runemate-test-home-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = DATA_DIR_OVERRIDE.set(dir);
+}
+
+pub(crate) fn data_dir_is_overridden() -> bool {
+    DATA_DIR_OVERRIDE.get().is_some()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -136,5 +156,13 @@ mod tests {
         let loaded = load_log_from(&dir).unwrap();
         assert_eq!(loaded.device_id, "device");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn data_dir_override_isolates_tests_from_home() {
+        install_test_data_dir();
+        let dir = data_dir();
+        assert!(dir.to_string_lossy().contains("runemate-test-home-"));
+        assert_ne!(dir, PathBuf::from(".").join(".runemate"));
     }
 }

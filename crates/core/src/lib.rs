@@ -41,7 +41,9 @@ pub use provider::{
     ChatMessage, ChatRequest, Completion, ToolCall, TurnTrace, complete_from_body, post_chat,
     run_turn,
 };
-pub use store::{Secrets, data_dir, load_log, load_secrets, save_log, save_secrets};
+pub use store::{
+    Secrets, data_dir, install_test_data_dir, load_log, load_secrets, save_log, save_secrets,
+};
 pub use sync::fetch_text;
 pub use sync::{
     Envelope, Hub, SyncReport, export_bundle, github_raw_url, import_bundle, sync_against,

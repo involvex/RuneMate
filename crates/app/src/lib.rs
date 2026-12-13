@@ -103,7 +103,11 @@ impl State {
         let fresh = !data_dir().join("log.json").exists();
         let log = load_log().unwrap_or_else(|_| Log::bootstrap("device"));
         let secrets = load_secrets();
-        let state = Self::from_parts(log, secrets);
+        let mut state = Self::from_parts(log, secrets);
+        // Disk session only for the real app; tests/default stay empty.
+        let wa = runemate_core::load_session();
+        state.whatsapp_qr = wa.qr;
+        state.whatsapp_notice = wa.notice;
         if fresh {
             actions::persist(&state);
         }
@@ -161,7 +165,7 @@ impl State {
             .find(|thread| thread.id == settings.active_thread_id)
             .map(|thread| thread.title.clone())
             .unwrap_or_default();
-        let wa = runemate_core::load_session();
+        let wa = runemate_core::WhatsAppSession::default();
         let state = Self {
             screen: Screen::Workspace,
             nav_open: false,
@@ -288,8 +292,16 @@ mod tests {
     use super::*;
     use crate::actions;
     use rune::{Env, Runtime};
+    use std::sync::Once;
+
+    static TEST_HOME: Once = Once::new();
+
+    fn ensure_test_home() {
+        TEST_HOME.call_once(runemate_core::install_test_data_dir);
+    }
 
     fn runtime() -> Runtime<State> {
+        ensure_test_home();
         Runtime::new(
             State::default(),
             view::view,
@@ -299,6 +311,7 @@ mod tests {
     }
 
     fn narrow_runtime() -> Runtime<State> {
+        ensure_test_home();
         Runtime::new(
             State::default(),
             view::view,
@@ -1300,6 +1313,18 @@ mod tests {
         assert_eq!(preset, "openai");
         rt.frame(0.0);
         assert!(rt.find("preset-openai").is_some());
+    }
+
+    #[test]
+    fn settings_default_whatsapp_qr_is_empty() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        tap(&mut rt, "nav-settings");
+        assert!(rt.find("wa-qr").is_some());
+        assert!(rt.find("wa-qr-matrix").is_none());
+        let mut qr = String::new();
+        rt.update(|state, _| qr = state.whatsapp_qr.clone());
+        assert!(qr.is_empty());
     }
 
     #[test]
