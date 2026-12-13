@@ -127,6 +127,11 @@ impl State {
             .iter()
             .find(|memory| memory.id == settings.active_memory_id)
             .cloned();
+        let task = world
+            .tasks
+            .iter()
+            .find(|task| task.id == settings.active_task_id)
+            .cloned();
         let active = world
             .agents
             .iter()
@@ -204,7 +209,7 @@ impl State {
             agent_memory_scope: TextEdit::new(agent_memory_scope),
             note_title: TextEdit::new(note.as_ref().map(|note| note.title.as_str()).unwrap_or("")),
             note_body: TextEdit::new(note.as_ref().map(|note| note.body.as_str()).unwrap_or("")),
-            task_title: TextEdit::new(""),
+            task_title: TextEdit::new(task.as_ref().map(|task| task.title.as_str()).unwrap_or("")),
             project_name: TextEdit::new(""),
             project_path: TextEdit::new(""),
             provider_base: TextEdit::new(settings.provider_base),
@@ -565,6 +570,97 @@ mod tests {
         });
         assert!(saved_id.starts_with("note-"));
         assert_eq!(saved_body, "Fresh body");
+    }
+
+    #[test]
+    fn tasks_page_opens_edits_toggles_and_clears_for_new() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        rt.update(|state, _| {
+            state.log.append(
+                runemate_core::TASK,
+                runemate_core::to_json(&runemate_core::Task {
+                    id: "t-draft".into(),
+                    title: "Draft the weekly note".into(),
+                    done: false,
+                }),
+            );
+            state.log.append(
+                runemate_core::TASK,
+                runemate_core::to_json(&runemate_core::Task {
+                    id: "t-ship".into(),
+                    title: "Ship tasks UX".into(),
+                    done: false,
+                }),
+            );
+            state.world = state.log.world();
+        });
+        tap(&mut rt, "nav-tasks");
+        assert!(rt.find("tasks").is_some());
+        assert!(rt.find("task-item-0").is_some());
+        assert!(rt.find("task-item-1").is_some());
+        assert!(rt.find("task-title").is_some());
+        assert!(rt.find("save-task").is_some());
+        assert!(rt.find("new-task").is_some());
+        assert!(rt.find("toggle-task-1").is_some());
+        tap(&mut rt, "task-item-1");
+        let mut active = String::new();
+        let mut title = String::new();
+        rt.update(|state, _| {
+            active = state.world.settings.active_task_id.clone();
+            title = state.task_title.text.clone();
+        });
+        assert_eq!(active, "t-ship");
+        assert_eq!(title, "Ship tasks UX");
+        rt.update(|state, _| {
+            state.task_title = rune::TextEdit::new("Ship tasks UX polish");
+            actions::save_task(state);
+        });
+        rt.update(|state, _| {
+            title = state
+                .world
+                .tasks
+                .iter()
+                .find(|task| task.id == "t-ship")
+                .map(|task| task.title.clone())
+                .unwrap_or_default();
+            active = state.task_title.text.clone();
+        });
+        assert_eq!(title, "Ship tasks UX polish");
+        assert_eq!(active, "Ship tasks UX polish");
+        tap(&mut rt, "toggle-task-1");
+        let mut done = false;
+        rt.update(|state, _| {
+            done = state
+                .world
+                .tasks
+                .iter()
+                .find(|task| task.id == "t-ship")
+                .map(|task| task.done)
+                .unwrap_or(false);
+        });
+        assert!(done);
+        tap(&mut rt, "new-task");
+        rt.update(|state, _| {
+            active = state.world.settings.active_task_id.clone();
+            title = state.task_title.text.clone();
+            state.task_title = rune::TextEdit::new("  ");
+            actions::save_task(state);
+        });
+        assert!(active.is_empty());
+        assert!(title.is_empty());
+        rt.update(|state, _| {
+            active = state.world.settings.active_task_id.clone();
+            title = state
+                .world
+                .tasks
+                .iter()
+                .find(|task| task.id == active)
+                .map(|task| task.title.clone())
+                .unwrap_or_default();
+        });
+        assert!(active.starts_with("task-"));
+        assert_eq!(title, "Untitled");
     }
 
     #[test]

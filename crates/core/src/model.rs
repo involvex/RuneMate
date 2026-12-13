@@ -127,6 +127,8 @@ pub struct Settings {
     pub active_skill_id: String,
     #[serde(default)]
     pub active_memory_id: String,
+    #[serde(default)]
+    pub active_task_id: String,
     pub last_summary: String,
 }
 
@@ -153,6 +155,7 @@ impl Settings {
             active_note_id: "welcome".into(),
             active_skill_id: String::new(),
             active_memory_id: String::new(),
+            active_task_id: String::new(),
             last_summary: String::new(),
         }
     }

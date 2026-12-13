@@ -278,26 +278,52 @@ pub fn tasks(state: &State, kit: &Kit) -> El {
         .placeholder("Draft the weekly note")
         .width(None)
         .on_edit(|state: &mut State| &mut state.task_title)
-        .on_submit(|state: &mut State, _| actions::add_task(state))
-        .build(kit);
-    let add = Button::new("Add task")
-        .on_press(|state: &mut State| actions::add_task(state))
+        .on_submit(|state: &mut State, _| actions::save_task(state))
         .build(kit)
-        .key("add-task");
+        .key("task-title");
+    let save = Button::new("Save task")
+        .on_press(|state: &mut State| actions::save_task(state))
+        .build(kit)
+        .key("save-task");
+    let fresh = Button::new("New task")
+        .on_press(|state: &mut State| actions::new_task(state))
+        .build(kit)
+        .key("new-task");
     let mut known = col().w_full().gap(4.0);
     if state.world.tasks.is_empty() {
         known = known.child(chrome::muted(
             kit,
-            "Nothing queued. Summarize today once a few tasks exist.",
+            "Nothing queued. Save a title above, or open one later to edit.",
+        ));
+    } else {
+        known = known.child(chrome::muted(
+            kit,
+            "Open a task to edit its title. Toggle flips done for the daily summary.",
         ));
     }
-    for task in &state.world.tasks {
+    for (index, task) in state.world.tasks.iter().enumerate() {
         let id = task.id.clone();
-        let label = format!("{} {}", if task.done { "done" } else { "open" }, task.title);
+        let toggle_id = task.id.clone();
+        let is_active = state.world.settings.active_task_id == task.id;
+        let select = if is_active { "editing" } else { "open" };
+        let status = if task.done { "done" } else { "todo" };
+        let label = format!("{} · {status} · {select}", task.title);
         known = known.child(
-            Button::new(label)
-                .on_press(move |state: &mut State| actions::toggle_task(state, &id))
-                .build(kit),
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    Button::new(label)
+                        .on_press(move |state: &mut State| actions::open_task(state, &id))
+                        .build(kit)
+                        .key(format!("task-item-{index}")),
+                )
+                .child(
+                    Button::new(if task.done { "Mark todo" } else { "Mark done" })
+                        .on_press(move |state: &mut State| actions::toggle_task(state, &toggle_id))
+                        .build(kit)
+                        .key(format!("toggle-task-{index}")),
+                ),
         );
     }
     chrome::page(
@@ -308,7 +334,8 @@ pub fn tasks(state: &State, kit: &Kit) -> El {
             .h_full()
             .gap(10.0)
             .child(chrome::section_title(kit, "Tasks"))
-            .child(row().gap(8.0).child(title).child(add))
+            .child(title)
+            .child(row().gap(8.0).child(save).child(fresh))
             .child(known),
     )
 }
