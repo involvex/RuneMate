@@ -8,18 +8,28 @@ use crate::actions;
 use crate::ui::chrome::{self, FONT_UI};
 
 pub fn page(state: &State, kit: &Kit) -> El {
+    let thread = &state.world.settings.active_thread_id;
+    let scoped: Vec<_> = state
+        .world
+        .traces
+        .iter()
+        .filter(|trace| trace.thread_id == *thread)
+        .rev()
+        .take(40)
+        .collect();
     let mut lines = col().w_full().gap(6.0).key("trace-list");
-    if state.world.traces.is_empty() {
+    if scoped.is_empty() {
         lines = lines.child(chrome::muted(
             kit,
-            "Traces show up after a model turn, a tool call, or a channel reply.",
+            "No traces for this thread yet. They show up after a model turn, a tool call, or a channel reply.",
         ));
     }
-    for trace in state.world.traces.iter().rev().take(40) {
+    for (index, trace) in scoped.into_iter().enumerate() {
         lines = lines.child(
             col()
                 .w_full()
                 .gap(2.0)
+                .key(format!("trace-item-{index}"))
                 .child(
                     rune::text(format!("{} · {}", trace.level, trace.title))
                         .font(FONT_UI)

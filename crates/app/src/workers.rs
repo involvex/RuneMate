@@ -152,6 +152,8 @@ pub fn enqueue(_job: Job) -> bool {
 pub fn spawn(handle: AppHandle<State>) {
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = JOBS.set(tx);
+    // Worker channel is ready: hydrate MCP tools for chat / Telegram / WhatsApp.
+    handle.update(|state, _| actions::ensure_mcp_tools(state));
     std::thread::spawn(move || {
         loop {
             match rx.recv_timeout(std::time::Duration::from_secs(2)) {

@@ -557,9 +557,30 @@ pub fn list_mcp(state: &mut State) {
         state.error = "MCP stdio runs on the desktop app.".into();
         return;
     }
-    let command = state.world.settings.mcp_command.clone();
+    // Force a fresh list even when tools already match the command.
+    state.mcp_listed_for.clear();
+    ensure_mcp_tools(state);
+}
+
+/// List MCP tools when a stdio command is set and the cache is stale or empty.
+/// No-op on wasm/Android. Called after settings save and once when the worker starts.
+pub fn ensure_mcp_tools(state: &mut State) {
+    if !native_desktop() {
+        return;
+    }
+    let command = state.world.settings.mcp_command.trim().to_string();
+    if command.is_empty() {
+        state.mcp_tools.clear();
+        state.mcp_listed_for.clear();
+        return;
+    }
+    if state.mcp_listed_for == command && !state.mcp_tools.is_empty() {
+        return;
+    }
     state.status = "Asking MCP server".into();
-    if !workers::enqueue(Job::McpList { command }) {
+    if !workers::enqueue(Job::McpList {
+        command: command.clone(),
+    }) {
         state.error = native_only();
     }
 }
@@ -568,7 +589,9 @@ pub fn finish_mcp_list(state: &mut State, tools: Result<Vec<McpTool>, String>) {
     match tools {
         Ok(tools) => {
             state.status = format!("{} tools", tools.len());
+            state.mcp_listed_for = state.world.settings.mcp_command.clone();
             state.mcp_tools = tools;
+            workers::publish(state);
         }
         Err(error) => state.error = error,
     }
@@ -608,6 +631,7 @@ pub fn save_settings(state: &mut State) {
     remember_settings(state);
     state.status = "Settings saved".into();
     refresh(state);
+    ensure_mcp_tools(state);
 }
 
 pub fn set_preset(state: &mut State, preset: &str) {
