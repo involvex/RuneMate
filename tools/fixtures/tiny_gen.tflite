@@ -1,0 +1,3 @@
+# runemate-litert-tokens
+# Offline generative tokenizer fixture for RuneMate.
+# Pair with tiny_gen.tflite.vocab.txt (or .tokenizer.json).
