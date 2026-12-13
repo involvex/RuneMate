@@ -6,11 +6,11 @@
 
 ## Later
 
-- [ ] Optional ConPTY / Unix PTY upgrade for richer terminal escape handling
 - [ ] Generative LLM .tflite tokenizer path beyond numeric / string LiteRT graphs
 
 ## Done
 
+- [x] ConPTY / Unix PTY terminal session with ANSI/CR sanitization for the traces pane
 - [x] Live WhatsApp QR from `whatsapp.session.json` (worker reload + mono matrix in Settings)
 - [x] Shared Rune shell for desktop, Android, and web (`runemate` binary)
 - [x] Append-only event log for agents, threads, skills, memory, notes, tasks, projects, traces

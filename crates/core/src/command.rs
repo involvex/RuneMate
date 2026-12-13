@@ -1,46 +1,322 @@
 //! Desktop shell session for the terminal pane. Wasm and Android stay desktop-only.
+//!
+//! On Linux, macOS, and Windows the session runs inside a real PTY (Unix PTY /
+//! ConPTY) so interactive programs see a TTY. Output is sanitized for the
+//! traces pane: ANSI CSI/OSC sequences are stripped and carriage returns
+//! collapse in-line progress updates.
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::io::{Read, Write};
-#[cfg(not(target_arch = "wasm32"))]
-use std::process::{Child, Command, Stdio};
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::{Mutex, OnceLock};
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::Duration;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod desktop {
+    use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+    use std::io::{Read, Write};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Duration;
 
-#[cfg(not(target_arch = "wasm32"))]
-struct Session {
-    child: Child,
-    output: String,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-static SESSION: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
-
-#[cfg(not(target_arch = "wasm32"))]
-fn slot() -> &'static Mutex<Option<Session>> {
-    SESSION.get_or_init(|| Mutex::new(None))
-}
-
-/// One-shot helper kept for tests and callers that only need a short command.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn run_command(line: &str) -> Result<String, String> {
-    start_session()?;
-    write_line(line)?;
-    std::thread::sleep(Duration::from_millis(200));
-    let mut out = poll_output();
-    let deadline = std::time::Instant::now() + Duration::from_secs(8);
-    while out.trim().is_empty() && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-        out = poll_output();
+    struct Session {
+        child: Box<dyn Child + Send + Sync>,
+        writer: Box<dyn Write + Send>,
+        /// Kept alive so the reader/writer keep the PTY open.
+        _master: Box<dyn MasterPty + Send>,
+        output: String,
     }
-    if out.trim().is_empty() {
-        Err("command produced no output".into())
-    } else {
-        Ok(out)
+
+    static SESSION: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
+
+    fn slot() -> &'static Mutex<Option<Session>> {
+        SESSION.get_or_init(|| Mutex::new(None))
+    }
+
+    pub fn run_command(line: &str) -> Result<String, String> {
+        start_session()?;
+        write_line(line)?;
+        std::thread::sleep(Duration::from_millis(200));
+        let mut out = poll_output();
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        while out.trim().is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            out = poll_output();
+        }
+        if out.trim().is_empty() {
+            Err("command produced no output".into())
+        } else {
+            Ok(out)
+        }
+    }
+
+    pub fn start_session() -> Result<(), String> {
+        let mut guard = slot().lock().map_err(|_| "terminal lock poisoned")?;
+        if let Some(session) = guard.as_mut() {
+            if session.child.try_wait().map_err(|err| err.to_string())?.is_none() {
+                return Ok(());
+            }
+        }
+        let pty_system = native_pty_system();
+        let pair = pty_system
+            .openpty(PtySize {
+                rows: 32,
+                cols: 100,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|err| err.to_string())?;
+        let child = pair
+            .slave
+            .spawn_command(shell_command())
+            .map_err(|err| err.to_string())?;
+        let reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|err| err.to_string())?;
+        let writer = pair.master.take_writer().map_err(|err| err.to_string())?;
+        *guard = Some(Session {
+            child,
+            writer,
+            _master: pair.master,
+            output: String::new(),
+        });
+        drop(guard);
+        std::thread::spawn(move || pump(reader));
+        Ok(())
+    }
+
+    pub fn write_line(line: &str) -> Result<(), String> {
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.len() > 8_000 {
+            return Err("input is too long".into());
+        }
+        start_session()?;
+        let mut guard = slot().lock().map_err(|_| "terminal lock poisoned")?;
+        let session = guard.as_mut().ok_or("no terminal session")?;
+        write!(session.writer, "{line}\n").map_err(|err| err.to_string())?;
+        session.writer.flush().map_err(|err| err.to_string())?;
+        // Local marker so the pane shows what we sent even before PTY echo.
+        super::merge_terminal_output(&mut session.output, &format!("$ {line}\n"));
+        Ok(())
+    }
+
+    pub fn poll_output() -> String {
+        let Ok(guard) = slot().lock() else {
+            return String::new();
+        };
+        guard
+            .as_ref()
+            .map(|session| session.output.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn append_output(chunk: &str) {
+        let cleaned = super::sanitize_terminal_chunk(chunk);
+        if cleaned.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = slot().lock() {
+            if let Some(session) = guard.as_mut() {
+                super::merge_terminal_output(&mut session.output, &cleaned);
+                if session.output.len() > 200_000 {
+                    let keep = session.output.len() - 160_000;
+                    session.output = session.output[keep..].to_string();
+                }
+            }
+        }
+    }
+
+    pub fn stop_session() -> Result<(), String> {
+        let mut guard = slot().lock().map_err(|_| "terminal lock poisoned")?;
+        if let Some(mut session) = guard.take() {
+            let _ = session.child.kill();
+            let _ = session.child.wait();
+        }
+        Ok(())
+    }
+
+    pub fn session_alive() -> bool {
+        let Ok(mut guard) = slot().lock() else {
+            return false;
+        };
+        match guard.as_mut() {
+            Some(session) => matches!(session.child.try_wait(), Ok(None)),
+            None => false,
+        }
+    }
+
+    fn shell_command() -> CommandBuilder {
+        if cfg!(windows) {
+            let mut cmd = CommandBuilder::new("cmd.exe");
+            cmd.arg("/Q");
+            cmd.arg("/K");
+            cmd.env("TERM", "xterm-256color");
+            cmd
+        } else {
+            let mut cmd = CommandBuilder::new("sh");
+            cmd.arg("-i");
+            cmd.env("TERM", "xterm-256color");
+            cmd
+        }
+    }
+
+    fn pump(mut reader: Box<dyn Read + Send>) {
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => append_output(&String::from_utf8_lossy(&buf[..n])),
+                Err(_) => break,
+            }
+        }
     }
 }
+
+/// Pipe-backed session for targets that do not use portable-pty (e.g. Android).
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(any(target_os = "linux", target_os = "macos", target_os = "windows"))
+))]
+mod desktop {
+    use std::io::{Read, Write};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Duration;
+
+    struct Session {
+        child: Child,
+        output: String,
+    }
+
+    static SESSION: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
+
+    fn slot() -> &'static Mutex<Option<Session>> {
+        SESSION.get_or_init(|| Mutex::new(None))
+    }
+
+    pub fn run_command(line: &str) -> Result<String, String> {
+        start_session()?;
+        write_line(line)?;
+        std::thread::sleep(Duration::from_millis(200));
+        let mut out = poll_output();
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        while out.trim().is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            out = poll_output();
+        }
+        if out.trim().is_empty() {
+            Err("command produced no output".into())
+        } else {
+            Ok(out)
+        }
+    }
+
+    pub fn start_session() -> Result<(), String> {
+        let mut guard = slot().lock().map_err(|_| "terminal lock poisoned")?;
+        if let Some(session) = guard.as_mut() {
+            if session.child.try_wait().map_err(|err| err.to_string())?.is_none() {
+                return Ok(());
+            }
+        }
+        let mut child = shell_process()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| err.to_string())?;
+        let stdout = child.stdout.take().ok_or("stdout missing")?;
+        let stderr = child.stderr.take().ok_or("stderr missing")?;
+        *guard = Some(Session {
+            child,
+            output: String::new(),
+        });
+        drop(guard);
+        std::thread::spawn(move || pump(stdout));
+        std::thread::spawn(move || pump(stderr));
+        Ok(())
+    }
+
+    pub fn write_line(line: &str) -> Result<(), String> {
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.len() > 8_000 {
+            return Err("input is too long".into());
+        }
+        start_session()?;
+        let mut guard = slot().lock().map_err(|_| "terminal lock poisoned")?;
+        let session = guard.as_mut().ok_or("no terminal session")?;
+        let stdin = session
+            .child
+            .stdin
+            .as_mut()
+            .ok_or("terminal stdin missing")?;
+        writeln!(stdin, "{line}").map_err(|err| err.to_string())?;
+        stdin.flush().map_err(|err| err.to_string())?;
+        super::merge_terminal_output(&mut session.output, &format!("$ {line}\n"));
+        Ok(())
+    }
+
+    pub fn poll_output() -> String {
+        let Ok(guard) = slot().lock() else {
+            return String::new();
+        };
+        guard
+            .as_ref()
+            .map(|session| session.output.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn append_output(chunk: &str) {
+        let cleaned = super::sanitize_terminal_chunk(chunk);
+        if cleaned.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = slot().lock() {
+            if let Some(session) = guard.as_mut() {
+                super::merge_terminal_output(&mut session.output, &cleaned);
+                if session.output.len() > 200_000 {
+                    let keep = session.output.len() - 160_000;
+                    session.output = session.output[keep..].to_string();
+                }
+            }
+        }
+    }
+
+    pub fn stop_session() -> Result<(), String> {
+        let mut guard = slot().lock().map_err(|_| "terminal lock poisoned")?;
+        if let Some(mut session) = guard.take() {
+            let _ = session.child.kill();
+            let _ = session.child.wait();
+        }
+        Ok(())
+    }
+
+    pub fn session_alive() -> bool {
+        let Ok(mut guard) = slot().lock() else {
+            return false;
+        };
+        match guard.as_mut() {
+            Some(session) => matches!(session.child.try_wait(), Ok(None)),
+            None => false,
+        }
+    }
+
+    fn shell_process() -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-i");
+        cmd
+    }
+
+    fn pump(mut reader: impl Read + Send + 'static) {
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => append_output(&String::from_utf8_lossy(&buf[..n])),
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use desktop::{poll_output, run_command, session_alive, start_session, stop_session, write_line};
 
 #[cfg(target_arch = "wasm32")]
 pub fn run_command(line: &str) -> Result<String, String> {
@@ -48,55 +324,9 @@ pub fn run_command(line: &str) -> Result<String, String> {
     Err("the command runner is part of the desktop app".into())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub fn start_session() -> Result<(), String> {
-    let mut guard = slot().lock().map_err(|_| "terminal lock poisoned")?;
-    if let Some(session) = guard.as_mut() {
-        if session.child.try_wait().map_err(|err| err.to_string())?.is_none() {
-            return Ok(());
-        }
-    }
-    let mut child = shell_process()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| err.to_string())?;
-    let stdout = child.stdout.take().ok_or("stdout missing")?;
-    let stderr = child.stderr.take().ok_or("stderr missing")?;
-    *guard = Some(Session {
-        child,
-        output: String::new(),
-    });
-    drop(guard);
-    std::thread::spawn(move || pump(stdout));
-    std::thread::spawn(move || pump(stderr));
-    Ok(())
-}
-
 #[cfg(target_arch = "wasm32")]
 pub fn start_session() -> Result<(), String> {
     Err("the terminal session is part of the desktop app".into())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn write_line(line: &str) -> Result<(), String> {
-    let line = line.trim_end_matches(['\r', '\n']);
-    if line.len() > 8_000 {
-        return Err("input is too long".into());
-    }
-    start_session()?;
-    let mut guard = slot().lock().map_err(|_| "terminal lock poisoned")?;
-    let session = guard.as_mut().ok_or("no terminal session")?;
-    let stdin = session
-        .child
-        .stdin
-        .as_mut()
-        .ok_or("terminal stdin missing")?;
-    writeln!(stdin, "{line}").map_err(|err| err.to_string())?;
-    stdin.flush().map_err(|err| err.to_string())?;
-    session.output.push_str(&format!("$ {line}\n"));
-    Ok(())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -105,59 +335,14 @@ pub fn write_line(line: &str) -> Result<(), String> {
     Err("the terminal session is part of the desktop app".into())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub fn poll_output() -> String {
-    let Ok(guard) = slot().lock() else {
-        return String::new();
-    };
-    guard
-        .as_ref()
-        .map(|session| session.output.clone())
-        .unwrap_or_default()
-}
-
 #[cfg(target_arch = "wasm32")]
 pub fn poll_output() -> String {
     String::new()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub fn append_output(chunk: &str) {
-    if let Ok(mut guard) = slot().lock() {
-        if let Some(session) = guard.as_mut() {
-            session.output.push_str(chunk);
-            if session.output.len() > 200_000 {
-                let keep = session.output.len() - 160_000;
-                session.output = session.output[keep..].to_string();
-            }
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn stop_session() -> Result<(), String> {
-    let mut guard = slot().lock().map_err(|_| "terminal lock poisoned")?;
-    if let Some(mut session) = guard.take() {
-        let _ = session.child.kill();
-        let _ = session.child.wait();
-    }
-    Ok(())
-}
-
 #[cfg(target_arch = "wasm32")]
 pub fn stop_session() -> Result<(), String> {
     Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn session_alive() -> bool {
-    let Ok(mut guard) = slot().lock() else {
-        return false;
-    };
-    match guard.as_mut() {
-        Some(session) => matches!(session.child.try_wait(), Ok(None)),
-        None => false,
-    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -165,37 +350,68 @@ pub fn session_alive() -> bool {
     false
 }
 
+/// Collapse `\r` progress updates, then strip ANSI for the traces pane.
+///
+/// Carriage returns are applied first so in-line redraws win even when a
+/// CSI sequence sits between the overwritten text and the `\r`.
 #[cfg(not(target_arch = "wasm32"))]
-fn shell_process() -> Command {
-    if cfg!(windows) {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/Q", "/K"]);
-        cmd
-    } else {
-        let mut cmd = Command::new("sh");
-        cmd.arg("-i");
-        cmd
+pub(crate) fn sanitize_terminal_chunk(chunk: &str) -> String {
+    let collapsed = collapse_carriage_returns(chunk);
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let bytes = strip_ansi_escapes::strip(collapsed.as_bytes());
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        collapsed
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn pump(mut reader: impl Read + Send + 'static) {
-    let mut buf = [0u8; 4096];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => append_output(&String::from_utf8_lossy(&buf[..n])),
-            Err(_) => break,
+#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
+fn sanitize_terminal_chunk(chunk: &str) -> String {
+    collapse_carriage_returns(chunk)
+}
+
+fn collapse_carriage_returns(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for piece in text.split_inclusive('\n') {
+        let has_nl = piece.ends_with('\n');
+        let body = piece.strip_suffix('\n').unwrap_or(piece);
+        let rendered = body.rsplit('\r').next().unwrap_or(body);
+        out.push_str(rendered);
+        if has_nl {
+            out.push('\n');
         }
+    }
+    out
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn merge_terminal_output(buf: &mut String, chunk: &str) {
+    buf.push_str(chunk);
+    if let Some(pos) = buf.rfind('\n') {
+        let (head, tail) = buf.split_at(pos + 1);
+        let collapsed = collapse_carriage_returns(tail);
+        *buf = format!("{head}{collapsed}");
+    } else {
+        *buf = collapse_carriage_returns(buf);
     }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    /// The desktop session is process-global; serialize tests that touch it.
+    static SESSION_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn session_runs_a_command_and_keeps_running() {
+        let _lock = SESSION_TEST_LOCK.lock().unwrap();
         stop_session().ok();
         start_session().unwrap();
         assert!(session_alive());
@@ -212,6 +428,41 @@ mod tests {
         assert!(
             out.contains("runemate-terminal"),
             "missing echo in {out:?}"
+        );
+        stop_session().unwrap();
+    }
+
+    #[test]
+    fn sanitize_strips_ansi_and_collapses_carriage_returns() {
+        let cleaned = sanitize_terminal_chunk("\u{1b}[32mok\u{1b}[0m\rdone\n");
+        assert_eq!(cleaned, "done\n");
+        let progress = sanitize_terminal_chunk("step1\rstep2\rstep3\n");
+        assert_eq!(progress, "step3\n");
+        assert_eq!(
+            sanitize_terminal_chunk("\u{1b}[31mred\u{1b}[0m plain\n"),
+            "red plain\n"
+        );
+    }
+
+    #[test]
+    fn pty_session_reports_a_tty() {
+        let _lock = SESSION_TEST_LOCK.lock().unwrap();
+        stop_session().ok();
+        start_session().unwrap();
+        write_line("test -t 1 && echo pty-yes || echo pty-no").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut out = String::new();
+        while std::time::Instant::now() < deadline {
+            out = poll_output();
+            if out.contains("pty-yes") || out.contains("pty-no") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        assert!(
+            out.contains("pty-yes"),
+            "expected a TTY-backed session, got {out:?}"
         );
         stop_session().unwrap();
     }

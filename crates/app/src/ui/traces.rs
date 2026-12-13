@@ -60,7 +60,7 @@ pub fn page(state: &State, kit: &Kit) -> El {
             .child(chrome::section_title(kit, "Terminal"))
             .child(chrome::muted(
                 kit,
-                "Interactive desktop shell session. Output streams into this pane until you stop it.",
+                "Interactive desktop PTY session (Unix PTY / ConPTY). ANSI escapes are stripped for this pane; output streams until you stop it.",
             ))
             .child(row().w_full().gap(8.0).child(command).child(run).child(stop))
             .child(chrome::muted(kit, &state.command_out).key("command-out")),
