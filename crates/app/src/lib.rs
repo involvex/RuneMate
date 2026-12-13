@@ -45,6 +45,8 @@ pub struct State {
     pub diff: DiffState,
     pub diff_note: String,
     pub mcp_tools: Vec<McpTool>,
+    /// MCP command string that [`Self::mcp_tools`] was listed for (desktop).
+    pub mcp_listed_for: String,
     pub command_out: String,
     pub composer: TextEdit,
     pub skill_name: TextEdit,
@@ -127,6 +129,8 @@ impl State {
             diff: DiffState::default(),
             diff_note: String::new(),
             mcp_tools: Vec::new(),
+            // MCP command string that mcp_tools was listed for (desktop).
+            mcp_listed_for: String::new(),
             command_out: String::new(),
             composer: TextEdit::new(""),
             skill_name: TextEdit::new(""),
@@ -300,6 +304,83 @@ mod tests {
         });
         assert_eq!(viewing, "new.txt");
         assert_eq!(note, "Working tree matches HEAD.");
+    }
+
+    #[test]
+    fn ensure_mcp_tools_clears_cache_when_command_empty() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        rt.update(|state, _| {
+            let mut schema = std::collections::BTreeMap::new();
+            schema.insert("type".to_string(), "object".to_string());
+            actions::finish_mcp_list(
+                state,
+                Ok(vec![runemate_core::McpTool {
+                    name: "echo".into(),
+                    description: "Echo".into(),
+                    schema: runemate_core::to_json(&schema),
+                }]),
+            );
+            state.mcp_listed_for = "npx fake".into();
+            state.mcp_command = rune::TextEdit::new("");
+            state.world.settings.mcp_command.clear();
+            actions::ensure_mcp_tools(state);
+        });
+        let mut tools = 0;
+        let mut listed = String::new();
+        rt.update(|state, _| {
+            tools = state.mcp_tools.len();
+            listed = state.mcp_listed_for.clone();
+        });
+        assert_eq!(tools, 0);
+        assert!(listed.is_empty());
+    }
+
+    #[test]
+    fn traces_page_shows_only_the_active_thread() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        let mut active = String::new();
+        rt.update(|state, _| {
+            active = state.world.settings.active_thread_id.clone();
+            state.log.append(
+                runemate_core::TRACE,
+                runemate_core::to_json(&runemate_core::Trace {
+                    id: "trace-other".into(),
+                    thread_id: "other-thread".into(),
+                    title: "other round".into(),
+                    detail: "hidden".into(),
+                    level: "info".into(),
+                }),
+            );
+            state.log.append(
+                runemate_core::TRACE,
+                runemate_core::to_json(&runemate_core::Trace {
+                    id: "trace-active".into(),
+                    thread_id: active.clone(),
+                    title: "active round".into(),
+                    detail: "visible".into(),
+                    level: "info".into(),
+                }),
+            );
+            state.world = state.log.world();
+        });
+        tap(&mut rt, "nav-traces");
+        assert!(rt.find("traces").is_some());
+        assert!(rt.find("trace-item-0").is_some());
+        assert!(rt.find("trace-item-1").is_none());
+        let mut titles = Vec::new();
+        rt.update(|state, _| {
+            let thread = state.world.settings.active_thread_id.clone();
+            titles = state
+                .world
+                .traces
+                .iter()
+                .filter(|trace| trace.thread_id == thread)
+                .map(|trace| trace.title.clone())
+                .collect();
+        });
+        assert_eq!(titles, vec!["active round".to_string()]);
     }
 
     #[test]

@@ -11,7 +11,7 @@ RuneMate is a local-first personal agent harness. The same Rust UI runs on deskt
 - Watch a trace of model rounds and tool calls.
 - Point a project at a folder. On desktop, RuneMate reads `git status`, lists changed files, and shows the selected file in a diff view.
 - Run an interactive shell session from the Traces page (desktop). Output streams until you stop it.
-- Save an MCP stdio command, list its tools, and call one. Chat, Telegram, and WhatsApp turns can call those tools, up to four model rounds.
+- Save an MCP stdio command; on desktop the tool list refreshes on save and at startup (or via List MCP tools). Chat, Telegram, and WhatsApp turns can call those tools, up to four model rounds. The Traces pane shows the active thread only.
 - Sync the event log to any endpoint that speaks the HTTP contract below, or export an encrypted bundle and copy it yourself (megacmd / gws helpers included).
 - Connect a Telegram bot token. Inbound text is answered by the selected agent through the official Bot API, including the same MCP tool loop as in-app chat (up to four rounds) when tools are listed.
 - Link a personal WhatsApp Web session on desktop (own number, not Business). Replies use the same MCP tools as chat. Session files stay next to `secrets.json`. Optional bridge: `node tools/whatsapp_bridge.mjs` with `@whiskeysockets/baileys`.
