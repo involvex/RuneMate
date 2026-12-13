@@ -2,11 +2,43 @@
 
 ## Now
 
-- [ ] (empty)
+- [ ] Hermetic tests: temp RUNEMATE_HOME and no WhatsApp bridge/network during cargo test (fixes the QR test that fails against a real ~/.runemate)
+- [ ] Direct event-log tests for fold order, duplicate ids, settings last-write-wins, merge and outbox invariants (model.rs, log.rs)
+- [ ] Bundle import rejects unknown "v" (export writes v:1, import ignores it)
+- [ ] UTF-8-safe terminal output truncation and a per-command output cursor (no panic on multibyte output, no stale text)
+- [ ] Windows-safe untracked diff (NUL instead of /dev/null) plus diff_file tests
+- [ ] Bound the SSE tool-call index before resize (untrusted model output can request a huge allocation)
+- [ ] MCP results concatenate all text blocks; initialize errors surface from call_tool
+- [ ] Atomic log/secrets writes via temp file + rename (crash cannot leave truncated JSON)
+- [ ] Preserve malformed WhatsApp inbox lines instead of silently dropping them
+- [ ] One shared split_cmdline helper for the LiteRT and WhatsApp runners
+- [ ] Widen device id from 4 to 8-16 bytes to reduce event-id collisions
+- [ ] sync-host hardening: HTTP parser/401/cursor tests, bounded request body, CORS headers
+- [ ] Cloudflare Worker: declare KV binding, CORS, Set-based dedupe, invalid "after" guard, node:test suite
+- [ ] Disable Send/Summarize while busy or empty; disable platform-gated buttons with inline hints
+- [ ] Unsaved-draft hint + Discard in Notes/Skills/Memory/Tasks/Projects/Agent editors (no State fields)
+- [ ] Error surfacing: danger styling + keyed Dismiss action
+- [ ] Enter-to-save on editor fields and keyboard-activatable nav rows
+- [ ] Traces level colors/count/zero state; widget cards link to their source sections
+- [ ] Tests for chat send/summarize/finish_chat and streamed state (currently untested)
+- [ ] Fix rune check (CLI at pinned rev / reconcile accesskit patches) and add wasm-bindgen CLI version check
+- [ ] CI workflow: core/app/sync-host tests, rune check --pins-only, wasm cargo check
+- [ ] Docs: cargo test -p sync-host in AGENTS.md, rune doctor --manifest-path, pinned wasm-bindgen 0.2.130 + CARGO_TARGET_DIR in README
+- [ ] Portable Android icon generation (remove hardcoded absolute path)
+- [ ] LiteRT fixture smoke script + tools README
 
 ## Later
 
-- [ ] (empty)
+- [ ] Web persistence via localStorage (wasm load_log returns a fresh bootstrap every call)
+- [ ] Versioned crypto envelope (seal KDF metadata + params, v2 import path) and envelope-id sealing; requires sync-host/Worker migration
+- [ ] Field-level settings merge instead of whole-record last-write-wins
+- [ ] Persist streamed assistant text into the log (only the final text is appended today)
+- [ ] Scheduled daily summary with a wall-clock trigger and widget
+- [ ] Real WhatsApp pairing verification instead of manual confirm; retry/backoff for the outbox
+- [ ] Sync cursor from the POST response and ack hardening (sync_against has dead reads)
+- [ ] Android release packaging (signing/versioning) + CI artifact upload
+- [ ] Signal/Matrix channel adapters sharing the chat tool loop
+- [ ] Split the near-duplicate native PTY/pipe command modules in command.rs
 
 ## Done
 
