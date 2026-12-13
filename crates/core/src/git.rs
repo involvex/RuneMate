@@ -142,12 +142,15 @@ pub fn diff_file(repo: &std::path::Path, file: &str) -> Result<String, String> {
     if !text.trim().is_empty() {
         return Ok(text);
     }
+    // --no-index compares against an empty file; Windows uses NUL, not /dev/null.
+    let empty = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let untracked = std::process::Command::new("git")
         .arg("-C")
         .arg(repo)
-        .args(["diff", "--no-index", "--", "/dev/null", file])
+        .args(["diff", "--no-index", "--", empty, file])
         .output()
         .map_err(|err| err.to_string())?;
+    // git exits 1 when the files differ; stdout still holds the diff.
     Ok(String::from_utf8_lossy(&untracked.stdout).to_string())
 }
 
@@ -190,6 +193,74 @@ R  old.rs -> src/new.rs
         assert_eq!(
             resolve_diff_file(&GitStatus::unavailable("none"), "x"),
             ""
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn diff_file_shows_untracked_and_tracked_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "runemate-git-diff-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        run_git(&dir, &["init"]);
+        run_git(&dir, &["config", "user.email", "test@example.com"]);
+        run_git(&dir, &["config", "user.name", "Test"]);
+        // Avoid depending on the global init.defaultBranch.
+        run_git(&dir, &["checkout", "-b", "main"]);
+
+        std::fs::write(dir.join("tracked.txt"), "one\n").unwrap();
+        run_git(&dir, &["add", "tracked.txt"]);
+        run_git(&dir, &["commit", "-m", "init"]);
+        std::fs::write(dir.join("tracked.txt"), "two\n").unwrap();
+
+        let tracked = diff_file(&dir, "tracked.txt").unwrap();
+        assert!(
+            tracked.contains("-one") && tracked.contains("+two"),
+            "expected HEAD diff, got {tracked:?}"
+        );
+
+        std::fs::write(dir.join("fresh.txt"), "hello untracked\n").unwrap();
+        let untracked = diff_file(&dir, "fresh.txt").unwrap();
+        assert!(
+            untracked.contains("hello untracked"),
+            "expected untracked diff via empty file, got {untracked:?}"
+        );
+        assert!(
+            untracked.contains("fresh.txt") || untracked.contains("+hello"),
+            "diff should mention the file or added line: {untracked:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn diff_file_rejects_traversal() {
+        let err = diff_file(std::path::Path::new("."), "../secret").unwrap_err();
+        assert!(err.contains("refusing"), "{err}");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_git(dir: &std::path::Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .expect("git");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }

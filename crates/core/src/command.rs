@@ -21,6 +21,8 @@ mod desktop {
         /// Kept alive so the reader/writer keep the PTY open.
         _master: Box<dyn MasterPty + Send>,
         output: String,
+        /// Byte index into `output` where the current command's view starts.
+        output_cursor: usize,
     }
 
     static SESSION: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
@@ -76,6 +78,7 @@ mod desktop {
             writer,
             _master: pair.master,
             output: String::new(),
+            output_cursor: 0,
         });
         drop(guard);
         std::thread::spawn(move || pump(reader));
@@ -92,6 +95,8 @@ mod desktop {
         let session = guard.as_mut().ok_or("no terminal session")?;
         write!(session.writer, "{line}\n").map_err(|err| err.to_string())?;
         session.writer.flush().map_err(|err| err.to_string())?;
+        // New command: pane shows from this marker, not prior scrollback.
+        session.output_cursor = session.output.len();
         // Local marker so the pane shows what we sent even before PTY echo.
         super::merge_terminal_output(&mut session.output, &format!("$ {line}\n"));
         Ok(())
@@ -103,7 +108,7 @@ mod desktop {
         };
         guard
             .as_ref()
-            .map(|session| session.output.clone())
+            .map(|session| super::output_from_cursor(&session.output, session.output_cursor))
             .unwrap_or_default()
     }
 
@@ -115,10 +120,10 @@ mod desktop {
         if let Ok(mut guard) = slot().lock() {
             if let Some(session) = guard.as_mut() {
                 super::merge_terminal_output(&mut session.output, &cleaned);
-                if session.output.len() > 200_000 {
-                    let keep = session.output.len() - 160_000;
-                    session.output = session.output[keep..].to_string();
-                }
+                super::truncate_terminal_output(
+                    &mut session.output,
+                    &mut session.output_cursor,
+                );
             }
         }
     }
@@ -183,6 +188,8 @@ mod desktop {
     struct Session {
         child: Child,
         output: String,
+        /// Byte index into `output` where the current command's view starts.
+        output_cursor: usize,
     }
 
     static SESSION: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
@@ -226,6 +233,7 @@ mod desktop {
         *guard = Some(Session {
             child,
             output: String::new(),
+            output_cursor: 0,
         });
         drop(guard);
         std::thread::spawn(move || pump(stdout));
@@ -248,6 +256,7 @@ mod desktop {
             .ok_or("terminal stdin missing")?;
         writeln!(stdin, "{line}").map_err(|err| err.to_string())?;
         stdin.flush().map_err(|err| err.to_string())?;
+        session.output_cursor = session.output.len();
         super::merge_terminal_output(&mut session.output, &format!("$ {line}\n"));
         Ok(())
     }
@@ -258,7 +267,7 @@ mod desktop {
         };
         guard
             .as_ref()
-            .map(|session| session.output.clone())
+            .map(|session| super::output_from_cursor(&session.output, session.output_cursor))
             .unwrap_or_default()
     }
 
@@ -270,10 +279,10 @@ mod desktop {
         if let Ok(mut guard) = slot().lock() {
             if let Some(session) = guard.as_mut() {
                 super::merge_terminal_output(&mut session.output, &cleaned);
-                if session.output.len() > 200_000 {
-                    let keep = session.output.len() - 160_000;
-                    session.output = session.output[keep..].to_string();
-                }
+                super::truncate_terminal_output(
+                    &mut session.output,
+                    &mut session.output_cursor,
+                );
             }
         }
     }
@@ -400,6 +409,54 @@ fn merge_terminal_output(buf: &mut String, chunk: &str) {
     }
 }
 
+/// Soft cap before truncation; after a cut we keep about [`OUTPUT_KEEP`] bytes.
+#[cfg(not(target_arch = "wasm32"))]
+const OUTPUT_SOFT_LIMIT: usize = 200_000;
+#[cfg(not(target_arch = "wasm32"))]
+const OUTPUT_KEEP: usize = 160_000;
+
+/// Drop old scrollback without slicing mid-character or leaving a stale mid-line.
+///
+/// Prefer cutting just after a newline past the keep target so the retained
+/// prefix is a full line. Adjust `cursor` so it still indexes into `buf`.
+#[cfg(not(target_arch = "wasm32"))]
+fn truncate_terminal_output(buf: &mut String, cursor: &mut usize) {
+    if buf.len() <= OUTPUT_SOFT_LIMIT {
+        return;
+    }
+    let mut cut = buf.len().saturating_sub(OUTPUT_KEEP);
+    while cut < buf.len() && !buf.is_char_boundary(cut) {
+        cut += 1;
+    }
+    if let Some(rel) = buf[cut..].find('\n') {
+        cut += rel + 1;
+    }
+    if cut >= buf.len() {
+        cut = buf.len().saturating_sub(OUTPUT_KEEP);
+        while cut < buf.len() && !buf.is_char_boundary(cut) {
+            cut += 1;
+        }
+    }
+    if cut == 0 || cut >= buf.len() {
+        return;
+    }
+    if *cursor >= cut {
+        *cursor -= cut;
+    } else {
+        *cursor = 0;
+    }
+    buf.drain(..cut);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn output_from_cursor(buf: &str, cursor: usize) -> String {
+    let mut cur = cursor.min(buf.len());
+    while cur < buf.len() && !buf.is_char_boundary(cur) {
+        cur += 1;
+    }
+    buf[cur..].to_string()
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
@@ -465,5 +522,45 @@ mod tests {
             "expected a TTY-backed session, got {out:?}"
         );
         stop_session().unwrap();
+    }
+
+    #[test]
+    fn truncate_is_utf8_safe_and_skips_stale_midline() {
+        // Build a buffer where the raw keep index lands inside a multibyte char.
+        let mut buf = String::new();
+        let cut_target = OUTPUT_SOFT_LIMIT + 1 - OUTPUT_KEEP;
+        buf.push_str(&"a".repeat(cut_target.saturating_sub(1)));
+        buf.push('€'); // 3 bytes; old `buf[keep..]` would panic at cut_target
+        buf.push_str("stale-mid");
+        buf.push('\n');
+        buf.push_str(&"b".repeat(OUTPUT_KEEP));
+        buf.push_str("current-command\n");
+        assert!(buf.len() > OUTPUT_SOFT_LIMIT);
+
+        let mut cursor = buf.len() - "current-command\n".len();
+        truncate_terminal_output(&mut buf, &mut cursor);
+        assert!(buf.len() <= OUTPUT_SOFT_LIMIT);
+        assert!(std::str::from_utf8(buf.as_bytes()).is_ok());
+        // Cut after a newline: no leftover "stale-mid" without its leading context.
+        assert!(!buf.starts_with("stale-mid"));
+        assert!(buf.contains("current-command\n"));
+        assert_eq!(output_from_cursor(&buf, cursor), "current-command\n");
+    }
+
+    #[test]
+    fn cursor_isolates_current_command_output() {
+        let mut buf = String::from("old output\n");
+        let mut cursor = buf.len();
+        merge_terminal_output(&mut buf, "$ echo hi\n");
+        merge_terminal_output(&mut buf, "hi\n");
+        assert_eq!(output_from_cursor(&buf, cursor), "$ echo hi\nhi\n");
+
+        // Truncation that discards the cursor start clamps to the retained head.
+        buf = "x".repeat(OUTPUT_SOFT_LIMIT + 10);
+        buf.push_str("\nkeep-me\n");
+        cursor = 3;
+        truncate_terminal_output(&mut buf, &mut cursor);
+        assert_eq!(cursor, 0);
+        assert!(output_from_cursor(&buf, cursor).contains("keep-me\n"));
     }
 }
