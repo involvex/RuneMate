@@ -112,6 +112,18 @@ pub fn git_status(path: &std::path::Path) -> Result<GitStatus, String> {
     Err("git status runs on the desktop app".into())
 }
 
+/// Prefer `wanted` when it is still in the status list; otherwise the first path.
+pub fn resolve_diff_file(status: &GitStatus, wanted: &str) -> String {
+    if !wanted.is_empty() && status.files.iter().any(|file| file.path == wanted) {
+        return wanted.to_string();
+    }
+    status
+        .files
+        .first()
+        .map(|file| file.path.clone())
+        .unwrap_or_default()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn diff_file(repo: &std::path::Path, file: &str) -> Result<String, String> {
     if file.contains('\0') || file.split('/').any(|part| part == "..") {
@@ -165,5 +177,19 @@ R  old.rs -> src/new.rs
         assert_eq!(status.files.len(), 3);
         assert_eq!(status.files[2].path, "src/new.rs");
         assert_eq!(status.files[2].code, "R ");
+    }
+
+    #[test]
+    fn resolve_diff_file_keeps_wanted_or_falls_back() {
+        let status = parse_porcelain(
+            "## main\n M src/lib.rs\n?? new.txt\n",
+        );
+        assert_eq!(resolve_diff_file(&status, "new.txt"), "new.txt");
+        assert_eq!(resolve_diff_file(&status, "gone.rs"), "src/lib.rs");
+        assert_eq!(resolve_diff_file(&status, ""), "src/lib.rs");
+        assert_eq!(
+            resolve_diff_file(&GitStatus::unavailable("none"), "x"),
+            ""
+        );
     }
 }

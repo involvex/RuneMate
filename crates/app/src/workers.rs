@@ -12,6 +12,7 @@ use rune::AppHandle;
 #[cfg(not(target_arch = "wasm32"))]
 use runemate_core::{
     ChatRequest, call_tool, diff_file, fetch_text, git_status, list_tools, poll_inbox, poll_once,
+    resolve_diff_file,
     poll_output, post_chat_with, pull_bundle, push_bundle, run_turn, send_message, send_whatsapp,
     start_session, stop_session, sync_http, write_line,
 };
@@ -63,6 +64,8 @@ pub enum Job {
     },
     Git {
         path: String,
+        /// When set, prefer this path for the diff; otherwise the first status file.
+        file: Option<String>,
     },
     Command {
         line: String,
@@ -183,20 +186,23 @@ fn run_job(handle: &AppHandle<State>, job: Job) {
             let body = fetch_text(&url);
             handle.update(move |state, _| actions::finish_import(state, spec, body));
         }
-        Job::Git { path } => {
+        Job::Git { path, file } => {
             let repo = std::path::PathBuf::from(&path);
             let status = git_status(&repo);
-            let file = status
+            let preferred = file.unwrap_or_default();
+            let chosen = status
                 .as_ref()
                 .ok()
-                .and_then(|status| status.files.first().map(|file| file.path.clone()))
+                .map(|status| resolve_diff_file(status, &preferred))
                 .unwrap_or_default();
-            let diff = if file.is_empty() {
+            let diff = if chosen.is_empty() {
                 Ok(String::new())
             } else {
-                diff_file(&repo, &file)
+                diff_file(&repo, &chosen)
             };
-            handle.update(move |state, _| actions::finish_git(state, status, diff));
+            handle.update(move |state, _| {
+                actions::finish_git(state, status, diff, chosen);
+            });
         }
         Job::Command { line } => {
             let output = start_session()

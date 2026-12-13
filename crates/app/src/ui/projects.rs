@@ -6,7 +6,7 @@ use rune_kit::{Button, Kit, TextInput};
 
 use crate::State;
 use crate::actions;
-use crate::ui::chrome::{self, FONT_UI, FONT_UI_SEMIBOLD};
+use crate::ui::chrome::{self, FONT_UI_SEMIBOLD};
 
 pub fn page(state: &State, kit: &Kit) -> El {
     let name = TextInput::new(&state.project_name)
@@ -68,11 +68,23 @@ pub fn page(state: &State, kit: &Kit) -> El {
         state.git.detail.clone()
     };
     let mut files = col().w_full().gap(2.0);
-    for file in &state.git.files {
+    if state.git.available && state.git.files.is_empty() {
+        files = files.child(chrome::muted(kit, "No changed files."));
+    }
+    for (index, file) in state.git.files.iter().enumerate() {
+        let path = file.path.clone();
+        let selected = state.selected_git_file == file.path;
+        let label = format!(
+            "{} {}{}",
+            file.code,
+            file.path,
+            if selected { "  · viewing" } else { "" }
+        );
         files = files.child(
-            text(format!("{} {}", file.code, file.path))
-                .font(FONT_UI)
-                .color(kit.c.text_base),
+            Button::new(label)
+                .on_press(move |state: &mut State| actions::select_git_file(state, &path))
+                .build(kit)
+                .key(format!("git-file-{index}")),
         );
     }
     let diff = DiffView::new(

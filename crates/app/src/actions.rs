@@ -321,6 +321,16 @@ pub fn select_project(state: &mut State, id: &str) {
 }
 
 pub fn refresh_git(state: &mut State) {
+    let preferred = (!state.selected_git_file.is_empty()).then(|| state.selected_git_file.clone());
+    enqueue_git(state, preferred);
+}
+
+pub fn select_git_file(state: &mut State, file: &str) {
+    state.selected_git_file = file.to_string();
+    enqueue_git(state, Some(file.to_string()));
+}
+
+fn enqueue_git(state: &mut State, file: Option<String>) {
     if !native_desktop() {
         state.git = GitStatus::unavailable("Git status runs on the desktop app.");
         state.diff_note = state.git.detail.clone();
@@ -331,8 +341,12 @@ pub fn refresh_git(state: &mut State) {
         return;
     };
     let path = project.path.clone();
-    state.status = "Reading git".into();
-    if !workers::enqueue(Job::Git { path }) {
+    state.status = if file.is_some() {
+        "Reading diff".into()
+    } else {
+        "Reading git".into()
+    };
+    if !workers::enqueue(Job::Git { path, file }) {
         state.error = native_only();
     }
 }
@@ -341,10 +355,27 @@ pub fn finish_git(
     state: &mut State,
     status: Result<GitStatus, String>,
     diff: Result<String, String>,
+    selected: String,
 ) {
     match status {
-        Ok(status) => state.git = status,
-        Err(error) => state.git = GitStatus::unavailable(error),
+        Ok(status) => {
+            state.selected_git_file = if selected.is_empty() {
+                status
+                    .files
+                    .first()
+                    .map(|file| file.path.clone())
+                    .unwrap_or_default()
+            } else {
+                selected
+            };
+            state.git = status;
+        }
+        Err(error) => {
+            state.git = GitStatus::unavailable(error);
+            if !selected.is_empty() {
+                state.selected_git_file = selected;
+            }
+        }
     }
     match diff {
         Ok(patch) => {

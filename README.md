@@ -9,7 +9,7 @@ RuneMate is a local-first personal agent harness. The same Rust UI runs on deskt
 - Write markdown notes. Fenced code uses rune-kit syntax highlighting.
 - Track tasks and ask the selected agent for a daily summary.
 - Watch a trace of model rounds and tool calls.
-- Point a project at a folder. On desktop, RuneMate reads `git status` and shows the first changed file in a diff view.
+- Point a project at a folder. On desktop, RuneMate reads `git status`, lists changed files, and shows the selected file in a diff view.
 - Run an interactive shell session from the Traces page (desktop). Output streams until you stop it.
 - Save an MCP stdio command, list its tools, and call one. A chat turn can also call those tools, up to four model rounds.
 - Sync the event log to any endpoint that speaks the HTTP contract below, or export an encrypted bundle and copy it yourself (megacmd / gws helpers included).

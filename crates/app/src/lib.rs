@@ -40,6 +40,8 @@ pub struct State {
     pub stream: String,
     pub busy: bool,
     pub git: GitStatus,
+    /// Path currently shown in the Projects diff pane.
+    pub selected_git_file: String,
     pub diff: DiffState,
     pub diff_note: String,
     pub mcp_tools: Vec<McpTool>,
@@ -121,6 +123,7 @@ impl State {
             stream: String::new(),
             busy: false,
             git: GitStatus::unavailable("Refresh to read this project's git status."),
+            selected_git_file: String::new(),
             diff: DiffState::default(),
             diff_note: String::new(),
             mcp_tools: Vec::new(),
@@ -257,6 +260,46 @@ mod tests {
         assert!(rt.find("settings").is_some());
         tap(&mut rt, "nav-tasks");
         assert!(rt.find("tasks").is_some());
+    }
+
+    #[test]
+    fn projects_lists_git_files_and_marks_the_selection() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        tap(&mut rt, "nav-projects");
+        assert!(rt.find("projects").is_some());
+        assert!(rt.find("git-file-0").is_none());
+        rt.update(|state, _| {
+            state.git = runemate_core::parse_porcelain(
+                "## main\n M src/lib.rs\n?? new.txt\n",
+            );
+            state.selected_git_file = "src/lib.rs".into();
+        });
+        rt.frame(0.0);
+        assert!(rt.find("git-file-0").is_some());
+        assert!(rt.find("git-file-1").is_some());
+        tap(&mut rt, "git-file-1");
+        let mut selected = String::new();
+        rt.update(|state, _| selected = state.selected_git_file.clone());
+        assert_eq!(selected, "new.txt");
+        rt.update(|state, _| {
+            actions::finish_git(
+                state,
+                Ok(state.git.clone()),
+                Ok(String::new()),
+                "new.txt".into(),
+            );
+        });
+        rt.frame(0.0);
+        assert!(rt.find("git-file-1").is_some());
+        let mut note = String::new();
+        let mut viewing = String::new();
+        rt.update(|state, _| {
+            note = state.diff_note.clone();
+            viewing = state.selected_git_file.clone();
+        });
+        assert_eq!(viewing, "new.txt");
+        assert_eq!(note, "Working tree matches HEAD.");
     }
 
     #[test]
