@@ -10,11 +10,52 @@ pub struct McpTool {
     pub schema: Value,
 }
 
+/// Cap on MCP stdio body size. Tool lists and tool-call text fit; a hostile
+/// Content-Length must not allocate the read buffer.
+pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
 pub fn frame_message(json_text: &str) -> Vec<u8> {
     let body = json_text.as_bytes();
     let mut out = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
     out.extend_from_slice(body);
     out
+}
+
+/// Read one LSP-style framed JSON-RPC message from `reader`.
+pub fn read_frame(reader: &mut impl std::io::BufRead) -> Result<Value, String> {
+    let mut len = None;
+    loop {
+        let mut line = String::new();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|err| err.to_string())?;
+        if n == 0 {
+            return Err("MCP server closed the pipe".into());
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some(value) = trimmed.to_ascii_lowercase().strip_prefix("content-length:") {
+            len = Some(
+                value
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| "bad content-length".to_string())?,
+            );
+        }
+    }
+    let len = len.ok_or("MCP frame is missing Content-Length")?;
+    if len > MAX_FRAME_BYTES {
+        return Err(format!(
+            "MCP Content-Length {len} exceeds limit of {MAX_FRAME_BYTES} bytes"
+        ));
+    }
+    let mut buf = vec![0u8; len];
+    reader
+        .read_exact(&mut buf)
+        .map_err(|err| err.to_string())?;
+    serde_json::from_slice(&buf).map_err(|err| err.to_string())
 }
 
 pub fn tools_from_message(value: &Value) -> Vec<McpTool> {
@@ -175,34 +216,7 @@ impl Session {
     }
 
     fn read(&mut self) -> Result<Value, String> {
-        use std::io::Read;
-        let mut len = None;
-        loop {
-            let mut line = String::new();
-            let n = std::io::BufRead::read_line(&mut self.stdout, &mut line)
-                .map_err(|err| err.to_string())?;
-            if n == 0 {
-                return Err("MCP server closed the pipe".into());
-            }
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                break;
-            }
-            if let Some(value) = trimmed.to_ascii_lowercase().strip_prefix("content-length:") {
-                len = Some(
-                    value
-                        .trim()
-                        .parse::<usize>()
-                        .map_err(|_| "bad content-length".to_string())?,
-                );
-            }
-        }
-        let len = len.ok_or("MCP frame is missing Content-Length")?;
-        let mut buf = vec![0u8; len];
-        self.stdout
-            .read_exact(&mut buf)
-            .map_err(|err| err.to_string())?;
-        serde_json::from_slice(&buf).map_err(|err| err.to_string())
+        read_frame(&mut self.stdout)
     }
 }
 
@@ -255,6 +269,25 @@ mod tests {
         assert_eq!(
             tool_result_text(&json!({"result": {"content": [{"type": "text", "text": "pong"}]}})),
             "pong"
+        );
+    }
+
+    #[test]
+    fn read_frame_decodes_a_small_message() {
+        let framed = frame_message(r#"{"ok":true}"#);
+        let mut cursor = std::io::Cursor::new(framed);
+        let value = read_frame(&mut cursor).unwrap();
+        assert_eq!(value, json!({"ok": true}));
+    }
+
+    #[test]
+    fn read_frame_rejects_oversized_content_length() {
+        let header = format!("Content-Length: {}\r\n\r\n", usize::MAX);
+        let mut cursor = std::io::Cursor::new(header.into_bytes());
+        let err = read_frame(&mut cursor).unwrap_err();
+        assert!(
+            err.contains(&MAX_FRAME_BYTES.to_string()),
+            "expected limit in error, got {err}"
         );
     }
 
