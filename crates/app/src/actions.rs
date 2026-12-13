@@ -1281,8 +1281,35 @@ fn push_trace(state: &mut State, thread_id: &str, title: &str, detail: &str, lev
             title: title.to_string(),
             detail: detail.chars().take(4_000).collect(),
             level: level.to_string(),
+            hidden: false,
         }),
     );
+}
+
+/// Soft-hide every visible trace for the active thread.
+pub fn clear_traces(state: &mut State) {
+    let thread = state.world.settings.active_thread_id.clone();
+    if thread.is_empty() {
+        state.error = "Select a thread first".into();
+        return;
+    }
+    let targets: Vec<_> = state
+        .world
+        .traces
+        .iter()
+        .filter(|trace| trace.thread_id == thread && !trace.hidden)
+        .cloned()
+        .collect();
+    if targets.is_empty() {
+        state.status = "No traces to clear".into();
+        return;
+    }
+    for mut trace in targets {
+        trace.hidden = true;
+        state.log.append(TRACE, to_json(&trace));
+    }
+    state.status = "Traces cleared".into();
+    refresh(state);
 }
 
 fn attach_skill(state: &mut State, id: &str) {

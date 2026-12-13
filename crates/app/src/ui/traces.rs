@@ -8,15 +8,23 @@ use crate::actions;
 use crate::ui::chrome::{self, FONT_UI};
 
 pub fn page(state: &State, kit: &Kit) -> El {
-    let thread = &state.world.settings.active_thread_id;
+    let thread_id = &state.world.settings.active_thread_id;
+    let thread_title = state
+        .world
+        .threads
+        .iter()
+        .find(|thread| thread.id == *thread_id)
+        .map(|thread| thread.title.as_str())
+        .unwrap_or("this thread");
     let scoped: Vec<_> = state
         .world
         .traces
         .iter()
-        .filter(|trace| trace.thread_id == *thread)
+        .filter(|trace| trace.thread_id == *thread_id && !trace.hidden)
         .rev()
         .take(40)
         .collect();
+    let count = scoped.len();
     let mut lines = col().w_full().gap(6.0).key("trace-list");
     if scoped.is_empty() {
         lines = lines.child(chrome::muted(
@@ -25,19 +33,28 @@ pub fn page(state: &State, kit: &Kit) -> El {
         ));
     }
     for (index, trace) in scoped.into_iter().enumerate() {
+        let mark = level_mark(&trace.level);
         lines = lines.child(
             col()
                 .w_full()
                 .gap(2.0)
                 .key(format!("trace-item-{index}"))
                 .child(
-                    rune::text(format!("{} · {}", trace.level, trace.title))
+                    rune::text(format!("{mark} · {}", trace.title))
                         .font(FONT_UI)
                         .color(kit.c.text_base),
                 )
                 .child(chrome::muted(kit, &trace.detail)),
         );
     }
+    let clear = Button::new("Clear traces")
+        .on_press(|state: &mut State| actions::clear_traces(state))
+        .build(kit)
+        .key("clear-traces");
+    let trace_hint = format!(
+        "Newest first for “{thread_title}” ({count} shown). Clear soft-hides them; they stay in the event log."
+    );
+
     let command = TextInput::new(&state.command)
         .label("Terminal input")
         .placeholder(if actions::native_desktop() {
@@ -58,21 +75,45 @@ pub fn page(state: &State, kit: &Kit) -> El {
         .on_press(|state: &mut State| actions::stop_terminal(state))
         .build(kit)
         .key("stop-terminal");
+    let terminal_row = row()
+        .w_full()
+        .gap(8.0)
+        .key("terminal-controls")
+        .child(command)
+        .child(run)
+        .child(stop);
+    let command_out = chrome::muted(kit, &state.command_out).key("command-out");
+
     chrome::page(
         kit,
         "traces",
         col()
             .w_full()
             .h_full()
-            .gap(10.0)
-            .child(chrome::section_title(kit, "Traces"))
-            .child(lines)
-            .child(chrome::section_title(kit, "Terminal"))
-            .child(chrome::muted(
+            .gap(16.0)
+            .child(chrome::section(
                 kit,
-                "Interactive desktop PTY session (Unix PTY / ConPTY). ANSI escapes are stripped for this pane; output streams until you stop it.",
+                "traces-log",
+                "Traces",
+                Some(trace_hint.as_str()),
+                vec![clear, lines],
             ))
-            .child(row().w_full().gap(8.0).child(command).child(run).child(stop))
-            .child(chrome::muted(kit, &state.command_out).key("command-out")),
+            .child(chrome::section(
+                kit,
+                "traces-terminal",
+                "Terminal",
+                Some(
+                    "Interactive desktop PTY session (Unix PTY / ConPTY). ANSI escapes are stripped for this pane; output streams until you stop it.",
+                ),
+                vec![terminal_row, command_out],
+            )),
     )
+}
+
+fn level_mark(level: &str) -> &'static str {
+    match level {
+        "error" => "error",
+        "warn" | "warning" => "warn",
+        _ => "info",
+    }
 }

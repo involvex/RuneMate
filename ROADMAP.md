@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Traces page polish (keyed Traces/Terminal sections; Clear soft-hides active thread)
 - [x] Settings section polish (keyed Device/Provider/Agent/Widgets/Sync/Backup/Channels/MCP; active presets)
 - [x] Interactive agent system prompt editor (workspace TextArea + Save system prompt)
 - [x] Interactive Projects open/edit + New blank editor (list marks editing/open; Save name/path)

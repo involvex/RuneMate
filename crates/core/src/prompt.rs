@@ -59,7 +59,13 @@ pub fn daily_summary_request(world: &World) -> String {
         text.push_str("- none\n");
     }
     text.push_str("\nRecent traces:\n");
-    let traces: Vec<_> = world.traces.iter().rev().take(12).collect();
+    let traces: Vec<_> = world
+        .traces
+        .iter()
+        .filter(|trace| !trace.hidden)
+        .rev()
+        .take(12)
+        .collect();
     if traces.is_empty() {
         text.push_str("- none\n");
     } else {
