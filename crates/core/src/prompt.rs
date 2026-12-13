@@ -108,4 +108,32 @@ mod tests {
         let summary = daily_summary_request(&world);
         assert!(summary.contains("Open tasks"));
     }
+
+    #[test]
+    fn prompt_filters_memory_by_agent_scope() {
+        let mut log = Log::bootstrap("device");
+        log.append(
+            MEMORY,
+            to_json(&MemoryNote {
+                id: "m-rust".into(),
+                title: "Rust".into(),
+                body: "Prefer idiomatic Rust.".into(),
+                tags: vec!["rust".into()],
+            }),
+        );
+        log.append(
+            MEMORY,
+            to_json(&MemoryNote {
+                id: "m-writing".into(),
+                title: "Writing".into(),
+                body: "Keep prose short.".into(),
+                tags: vec!["writing".into()],
+            }),
+        );
+        let mut world = log.world();
+        world.agents[0].memory_scope = "rust".into();
+        let messages = assemble(&world, "mate", "today");
+        assert!(messages[0].content.contains("Prefer idiomatic Rust."));
+        assert!(!messages[0].content.contains("Keep prose short."));
+    }
 }

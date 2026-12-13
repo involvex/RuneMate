@@ -52,6 +52,7 @@ pub fn select_agent(state: &mut State, id: &str) {
     if let Some(agent) = agent {
         state.agent_base = TextEdit::new(agent.provider_base);
         state.agent_model = TextEdit::new(agent.model);
+        state.agent_memory_scope = TextEdit::new(agent.memory_scope);
     }
 }
 
@@ -254,6 +255,12 @@ pub fn save_memory(state: &mut State) {
         state.error = "Give the memory a title.".into();
         return;
     }
+    let is_new = state.world.settings.active_memory_id.is_empty();
+    let id = if is_new {
+        format!("memory-{}", state.log.lamport + 1)
+    } else {
+        state.world.settings.active_memory_id.clone()
+    };
     let tags = state
         .memory_tags
         .text
@@ -264,16 +271,54 @@ pub fn save_memory(state: &mut State) {
     state.log.append(
         MEMORY,
         to_json(&MemoryNote {
-            id: format!("memory-{}", state.log.lamport + 1),
+            id: id.clone(),
             title,
             body: state.memory_body.text.clone(),
             tags,
         }),
     );
+    let mut settings = state.world.settings.clone();
+    settings.active_memory_id = id;
+    state.log.append(SETTINGS, to_json(&settings));
+    state.status = "Memory saved".into();
+    refresh(state);
+}
+
+pub fn open_memory(state: &mut State, id: &str) {
+    let mut settings = state.world.settings.clone();
+    settings.active_memory_id = id.to_string();
+    if let Some(memory) = state.world.memories.iter().find(|memory| memory.id == id) {
+        state.memory_title = TextEdit::new(memory.title.clone());
+        state.memory_body = TextEdit::new(memory.body.clone());
+        state.memory_tags = TextEdit::new(memory.tags.join(", "));
+    }
+    commit_settings(state, settings);
+}
+
+pub fn new_memory(state: &mut State) {
+    let mut settings = state.world.settings.clone();
+    settings.active_memory_id.clear();
     state.memory_title = TextEdit::new("");
     state.memory_body = TextEdit::new("");
     state.memory_tags = TextEdit::new("");
-    state.status = "Memory saved".into();
+    commit_settings(state, settings);
+    state.status = "New memory".into();
+}
+
+pub fn set_agent_memory_scope(state: &mut State) {
+    let Some(agent) = active_agent(state).cloned() else {
+        state.error = "Select an agent first".into();
+        return;
+    };
+    let scope = state.agent_memory_scope.text.trim().to_string();
+    if scope.is_empty() {
+        state.error = "Set a memory scope (all, or a tag).".into();
+        return;
+    }
+    let mut next = agent;
+    next.memory_scope = scope;
+    state.log.append(runemate_core::AGENT, to_json(&next));
+    state.status = "Memory scope saved".into();
     refresh(state);
 }
 
@@ -796,6 +841,9 @@ pub fn new_agent(state: &mut State) {
     let mut settings = state.world.settings.clone();
     settings.active_agent_id = id;
     state.log.append(SETTINGS, to_json(&settings));
+    state.agent_base = TextEdit::new("");
+    state.agent_model = TextEdit::new("");
+    state.agent_memory_scope = TextEdit::new("all");
     state.status = "Agent added".into();
     refresh(state);
 }

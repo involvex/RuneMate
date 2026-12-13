@@ -55,6 +55,7 @@ pub struct State {
     pub memory_title: TextEdit,
     pub memory_body: TextEdit,
     pub memory_tags: TextEdit,
+    pub agent_memory_scope: TextEdit,
     pub note_title: TextEdit,
     pub note_body: TextEdit,
     pub task_title: TextEdit,
@@ -110,6 +111,11 @@ impl State {
             .iter()
             .find(|skill| skill.id == settings.active_skill_id)
             .cloned();
+        let memory = world
+            .memories
+            .iter()
+            .find(|memory| memory.id == settings.active_memory_id)
+            .cloned();
         let active = world
             .agents
             .iter()
@@ -118,6 +124,9 @@ impl State {
             .map(|agent| agent.provider_base.clone())
             .unwrap_or_default();
         let agent_model = active.map(|agent| agent.model.clone()).unwrap_or_default();
+        let agent_memory_scope = active
+            .map(|agent| agent.memory_scope.clone())
+            .unwrap_or_else(|| "all".into());
         let wa = runemate_core::load_session();
         let state = Self {
             screen: Screen::Workspace,
@@ -151,9 +160,25 @@ impl State {
                     .unwrap_or(""),
             ),
             skill_import: TextEdit::new("owner/repo/SKILL.md"),
-            memory_title: TextEdit::new(""),
-            memory_body: TextEdit::new(""),
-            memory_tags: TextEdit::new(""),
+            memory_title: TextEdit::new(
+                memory
+                    .as_ref()
+                    .map(|memory| memory.title.as_str())
+                    .unwrap_or(""),
+            ),
+            memory_body: TextEdit::new(
+                memory
+                    .as_ref()
+                    .map(|memory| memory.body.as_str())
+                    .unwrap_or(""),
+            ),
+            memory_tags: TextEdit::new(
+                memory
+                    .as_ref()
+                    .map(|memory| memory.tags.join(", "))
+                    .unwrap_or_default(),
+            ),
+            agent_memory_scope: TextEdit::new(agent_memory_scope),
             note_title: TextEdit::new(note.as_ref().map(|note| note.title.as_str()).unwrap_or("")),
             note_body: TextEdit::new(note.as_ref().map(|note| note.body.as_str()).unwrap_or("")),
             task_title: TextEdit::new(""),
@@ -319,6 +344,71 @@ mod tests {
         });
         assert_eq!(viewing, "new.txt");
         assert_eq!(note, "Working tree matches HEAD.");
+    }
+
+    #[test]
+    fn memory_page_opens_edits_and_saves_agent_scope() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        rt.update(|state, _| {
+            state.log.append(
+                runemate_core::MEMORY,
+                runemate_core::to_json(&runemate_core::MemoryNote {
+                    id: "m-rust".into(),
+                    title: "Rust".into(),
+                    body: "Prefer idiomatic Rust.".into(),
+                    tags: vec!["rust".into()],
+                }),
+            );
+            state.log.append(
+                runemate_core::MEMORY,
+                runemate_core::to_json(&runemate_core::MemoryNote {
+                    id: "m-writing".into(),
+                    title: "Writing".into(),
+                    body: "Keep prose short.".into(),
+                    tags: vec!["writing".into()],
+                }),
+            );
+            state.world = state.log.world();
+        });
+        tap(&mut rt, "nav-memory");
+        assert!(rt.find("memory").is_some());
+        assert!(rt.find("memory-item-0").is_some());
+        assert!(rt.find("agent-memory-scope").is_some());
+        tap(&mut rt, "memory-item-1");
+        let mut active = String::new();
+        let mut body = String::new();
+        let mut tags = String::new();
+        rt.update(|state, _| {
+            active = state.world.settings.active_memory_id.clone();
+            body = state.memory_body.text.clone();
+            tags = state.memory_tags.text.clone();
+        });
+        assert_eq!(active, "m-writing");
+        assert_eq!(body, "Keep prose short.");
+        assert_eq!(tags, "writing");
+        tap(&mut rt, "new-memory");
+        rt.update(|state, _| {
+            active = state.world.settings.active_memory_id.clone();
+            body = state.memory_body.text.clone();
+        });
+        assert!(active.is_empty());
+        assert!(body.is_empty());
+        rt.update(|state, _| {
+            state.agent_memory_scope = rune::TextEdit::new("rust");
+            actions::set_agent_memory_scope(state);
+        });
+        let mut scope = String::new();
+        rt.update(|state, _| {
+            scope = state
+                .world
+                .agents
+                .iter()
+                .find(|agent| agent.id == state.world.settings.active_agent_id)
+                .map(|agent| agent.memory_scope.clone())
+                .unwrap_or_default();
+        });
+        assert_eq!(scope, "rust");
     }
 
     #[test]
