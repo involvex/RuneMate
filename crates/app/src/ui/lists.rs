@@ -8,6 +8,14 @@ use crate::actions;
 use crate::ui::chrome;
 
 pub fn skills(state: &State, kit: &Kit) -> El {
+    let agent_name = state.active_agent_name();
+    let attached = state
+        .world
+        .agents
+        .iter()
+        .find(|agent| agent.id == state.world.settings.active_agent_id)
+        .map(|agent| agent.skill_ids.clone())
+        .unwrap_or_default();
     let name = TextInput::new(&state.skill_name)
         .label("Name")
         .placeholder("Ship small patches")
@@ -31,6 +39,10 @@ pub fn skills(state: &State, kit: &Kit) -> El {
         .on_press(|state: &mut State| actions::save_skill(state))
         .build(kit)
         .key("save-skill");
+    let fresh = Button::new("New skill")
+        .on_press(|state: &mut State| actions::new_skill(state))
+        .build(kit)
+        .key("new-skill");
     let fetch = Button::new("Import from GitHub")
         .on_press(|state: &mut State| actions::import_skill(state))
         .build(kit)
@@ -39,14 +51,44 @@ pub fn skills(state: &State, kit: &Kit) -> El {
     if state.world.skills.is_empty() {
         known = known.child(chrome::muted(
             kit,
-            "No skills yet. The active agent receives the ones you save.",
+            &format!(
+                "No skills yet. New skills attach to {agent_name}; open one to edit or detach."
+            ),
         ));
-    }
-    for skill in &state.world.skills {
+    } else {
         known = known.child(chrome::muted(
             kit,
-            &format!("{} · {}", skill.name, skill.source),
+            &format!("Attached skills feed {agent_name}'s system prompt."),
         ));
+    }
+    for (index, skill) in state.world.skills.iter().enumerate() {
+        let id = skill.id.clone();
+        let id_toggle = skill.id.clone();
+        let is_active = state.world.settings.active_skill_id == skill.id;
+        let is_attached = attached.iter().any(|existing| existing == &skill.id);
+        let mark = if is_attached { "on" } else { "off" };
+        let select = if is_active { "editing" } else { "open" };
+        let label = format!("{mark} · {} · {} · {select}", skill.name, skill.source);
+        let toggle_label = if is_attached { "Detach" } else { "Attach" };
+        known = known.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    Button::new(label)
+                        .on_press(move |state: &mut State| actions::open_skill(state, &id))
+                        .build(kit)
+                        .key(format!("skill-item-{index}")),
+                )
+                .child(
+                    Button::new(toggle_label)
+                        .on_press(move |state: &mut State| {
+                            actions::toggle_skill_attach(state, &id_toggle)
+                        })
+                        .build(kit)
+                        .key(format!("skill-attach-{index}")),
+                ),
+        );
     }
     chrome::page(
         kit,
@@ -58,7 +100,7 @@ pub fn skills(state: &State, kit: &Kit) -> El {
             .child(chrome::section_title(kit, "Skills"))
             .child(name)
             .child(body)
-            .child(row().gap(8.0).child(save))
+            .child(row().gap(8.0).child(save).child(fresh))
             .child(import)
             .child(fetch)
             .child(known),

@@ -137,20 +137,75 @@ pub fn save_skill(state: &mut State) {
         state.error = "Name the skill first.".into();
         return;
     }
-    let id = slug(&name);
+    let is_new = state.world.settings.active_skill_id.is_empty();
+    let id = if is_new {
+        slug(&name)
+    } else {
+        state.world.settings.active_skill_id.clone()
+    };
+    let source = state
+        .world
+        .skills
+        .iter()
+        .find(|skill| skill.id == id)
+        .map(|skill| skill.source.clone())
+        .unwrap_or_else(|| "local".into());
     state.log.append(
         SKILL,
         to_json(&Skill {
             id: id.clone(),
             name,
             body: state.skill_body.text.clone(),
-            source: "local".into(),
+            source,
         }),
     );
-    attach_skill(state, &id);
+    if is_new {
+        attach_skill(state, &id);
+    }
+    let mut settings = state.world.settings.clone();
+    settings.active_skill_id = id;
+    state.log.append(SETTINGS, to_json(&settings));
+    state.status = "Skill saved".into();
+    refresh(state);
+}
+
+pub fn open_skill(state: &mut State, id: &str) {
+    let mut settings = state.world.settings.clone();
+    settings.active_skill_id = id.to_string();
+    if let Some(skill) = state.world.skills.iter().find(|skill| skill.id == id) {
+        state.skill_name = TextEdit::new(skill.name.clone());
+        state.skill_body = TextEdit::new(skill.body.clone());
+    }
+    commit_settings(state, settings);
+}
+
+pub fn new_skill(state: &mut State) {
+    let mut settings = state.world.settings.clone();
+    settings.active_skill_id.clear();
     state.skill_name = TextEdit::new("");
     state.skill_body = TextEdit::new("");
-    state.status = "Skill saved".into();
+    commit_settings(state, settings);
+    state.status = "New skill".into();
+}
+
+pub fn toggle_skill_attach(state: &mut State, id: &str) {
+    let Some(mut agent) = state
+        .world
+        .agents
+        .iter()
+        .find(|agent| agent.id == state.world.settings.active_agent_id)
+        .cloned()
+    else {
+        return;
+    };
+    if let Some(pos) = agent.skill_ids.iter().position(|existing| existing == id) {
+        agent.skill_ids.remove(pos);
+        state.status = "Skill detached".into();
+    } else {
+        agent.skill_ids.push(id.to_string());
+        state.status = "Skill attached".into();
+    }
+    state.log.append(runemate_core::AGENT, to_json(&agent));
     refresh(state);
 }
 

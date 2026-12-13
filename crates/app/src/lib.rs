@@ -105,6 +105,11 @@ impl State {
             .iter()
             .find(|note| note.id == settings.active_note_id)
             .cloned();
+        let skill = world
+            .skills
+            .iter()
+            .find(|skill| skill.id == settings.active_skill_id)
+            .cloned();
         let active = world
             .agents
             .iter()
@@ -133,8 +138,18 @@ impl State {
             mcp_listed_for: String::new(),
             command_out: String::new(),
             composer: TextEdit::new(""),
-            skill_name: TextEdit::new(""),
-            skill_body: TextEdit::new(""),
+            skill_name: TextEdit::new(
+                skill
+                    .as_ref()
+                    .map(|skill| skill.name.as_str())
+                    .unwrap_or(""),
+            ),
+            skill_body: TextEdit::new(
+                skill
+                    .as_ref()
+                    .map(|skill| skill.body.as_str())
+                    .unwrap_or(""),
+            ),
             skill_import: TextEdit::new("owner/repo/SKILL.md"),
             memory_title: TextEdit::new(""),
             memory_body: TextEdit::new(""),
@@ -304,6 +319,76 @@ mod tests {
         });
         assert_eq!(viewing, "new.txt");
         assert_eq!(note, "Working tree matches HEAD.");
+    }
+
+    #[test]
+    fn skills_page_opens_and_toggles_attach_on_the_active_agent() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        rt.update(|state, _| {
+            state.log.append(
+                runemate_core::SKILL,
+                runemate_core::to_json(&runemate_core::Skill {
+                    id: "ship".into(),
+                    name: "Ship".into(),
+                    body: "Ship small patches.".into(),
+                    source: "local".into(),
+                }),
+            );
+            state.log.append(
+                runemate_core::SKILL,
+                runemate_core::to_json(&runemate_core::Skill {
+                    id: "review".into(),
+                    name: "Review".into(),
+                    body: "Review diffs carefully.".into(),
+                    source: "local".into(),
+                }),
+            );
+            state.world = state.log.world();
+        });
+        tap(&mut rt, "nav-skills");
+        assert!(rt.find("skills").is_some());
+        assert!(rt.find("skill-item-0").is_some());
+        assert!(rt.find("skill-attach-0").is_some());
+        tap(&mut rt, "skill-item-1");
+        let mut active = String::new();
+        let mut body = String::new();
+        rt.update(|state, _| {
+            active = state.world.settings.active_skill_id.clone();
+            body = state.skill_body.text.clone();
+        });
+        assert_eq!(active, "review");
+        assert_eq!(body, "Review diffs carefully.");
+        tap(&mut rt, "skill-attach-1");
+        let mut attached = Vec::new();
+        rt.update(|state, _| {
+            attached = state
+                .world
+                .agents
+                .iter()
+                .find(|agent| agent.id == state.world.settings.active_agent_id)
+                .map(|agent| agent.skill_ids.clone())
+                .unwrap_or_default();
+        });
+        assert!(attached.iter().any(|id| id == "review"));
+        tap(&mut rt, "skill-attach-1");
+        rt.update(|state, _| {
+            attached = state
+                .world
+                .agents
+                .iter()
+                .find(|agent| agent.id == state.world.settings.active_agent_id)
+                .map(|agent| agent.skill_ids.clone())
+                .unwrap_or_default();
+        });
+        assert!(!attached.iter().any(|id| id == "review"));
+        tap(&mut rt, "new-skill");
+        rt.update(|state, _| {
+            active = state.world.settings.active_skill_id.clone();
+            body = state.skill_body.text.clone();
+        });
+        assert!(active.is_empty());
+        assert!(body.is_empty());
     }
 
     #[test]

@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Interactive Skills attach/detach + editor load for the active agent
 - [x] MCP auto-list on save/startup + Traces scoped to the active thread
 - [x] Channel MCP tools (Telegram / WhatsApp replies share the chat 4-round tool loop + traces)
 - [x] Projects git file picker (select any changed file for the diff pane)
