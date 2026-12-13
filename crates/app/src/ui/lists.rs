@@ -208,11 +208,13 @@ pub fn memory(state: &State, kit: &Kit) -> El {
 pub fn notes(state: &State, kit: &Kit) -> El {
     let title = TextInput::new(&state.note_title)
         .label("Title")
+        .placeholder("Weekly plan")
         .width(None)
         .on_edit(|state: &mut State| &mut state.note_title)
         .build(kit);
     let body = TextArea::new(&state.note_body)
         .label("Markdown")
+        .placeholder("Write with ```fenced``` code when you need highlighting")
         .rows(8)
         .width(None)
         .on_edit(|state: &mut State| &mut state.note_body)
@@ -225,13 +227,32 @@ pub fn notes(state: &State, kit: &Kit) -> El {
         .on_press(|state: &mut State| actions::save_note(state))
         .build(kit)
         .key("save-note");
+    let fresh = Button::new("New note")
+        .on_press(|state: &mut State| actions::new_note(state))
+        .build(kit)
+        .key("new-note");
     let mut known = col().w_full().gap(4.0);
-    for note in &state.world.notes {
+    if state.world.notes.is_empty() {
+        known = known.child(chrome::muted(
+            kit,
+            "No notes yet. Write markdown above, then Save — or open one later to edit.",
+        ));
+    } else {
+        known = known.child(chrome::muted(
+            kit,
+            "Open a note to edit it. New clears the editor for a fresh draft.",
+        ));
+    }
+    for (index, note) in state.world.notes.iter().enumerate() {
         let id = note.id.clone();
+        let is_active = state.world.settings.active_note_id == note.id;
+        let select = if is_active { "editing" } else { "open" };
+        let label = format!("{} · {select}", note.title);
         known = known.child(
-            Button::new(note.title.clone())
+            Button::new(label)
                 .on_press(move |state: &mut State| actions::open_note(state, &id))
-                .build(kit),
+                .build(kit)
+                .key(format!("note-item-{index}")),
         );
     }
     chrome::page(
@@ -242,10 +263,11 @@ pub fn notes(state: &State, kit: &Kit) -> El {
             .h_full()
             .gap(10.0)
             .child(chrome::section_title(kit, "Notes"))
-            .child(known)
             .child(title)
             .child(body)
-            .child(save)
+            .child(row().gap(8.0).child(save).child(fresh))
+            .child(known)
+            .child(chrome::section_title(kit, "Preview"))
             .child(preview),
     )
 }

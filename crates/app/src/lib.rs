@@ -317,6 +317,74 @@ mod tests {
     }
 
     #[test]
+    fn notes_page_opens_edits_and_clears_for_new() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        rt.update(|state, _| {
+            state.log.append(
+                runemate_core::NOTE,
+                runemate_core::to_json(&runemate_core::Note {
+                    id: "n-plan".into(),
+                    title: "Plan".into(),
+                    body: "# Plan\n\nShip the notes UX.".into(),
+                }),
+            );
+            state.log.append(
+                runemate_core::NOTE,
+                runemate_core::to_json(&runemate_core::Note {
+                    id: "n-ideas".into(),
+                    title: "Ideas".into(),
+                    body: "Try a blank New note.".into(),
+                }),
+            );
+            state.world = state.log.world();
+        });
+        tap(&mut rt, "nav-notes");
+        assert!(rt.find("notes").is_some());
+        // Bootstrap seeds Welcome; seeded notes follow it.
+        assert!(rt.find("note-item-0").is_some());
+        assert!(rt.find("note-item-2").is_some());
+        assert!(rt.find("note-editor").is_some());
+        assert!(rt.find("note-preview").is_some());
+        assert!(rt.find("new-note").is_some());
+        tap(&mut rt, "note-item-2");
+        let mut active = String::new();
+        let mut body = String::new();
+        rt.update(|state, _| {
+            active = state.world.settings.active_note_id.clone();
+            body = state.note_body.text.clone();
+        });
+        assert_eq!(active, "n-ideas");
+        assert_eq!(body, "Try a blank New note.");
+        tap(&mut rt, "new-note");
+        rt.update(|state, _| {
+            active = state.world.settings.active_note_id.clone();
+            body = state.note_body.text.clone();
+        });
+        assert!(active.is_empty());
+        assert!(body.is_empty());
+        rt.update(|state, _| {
+            state.note_title = rune::TextEdit::new("Draft");
+            state.note_body = rune::TextEdit::new("Fresh body");
+            actions::save_note(state);
+        });
+        let mut saved_id = String::new();
+        let mut saved_body = String::new();
+        rt.update(|state, _| {
+            saved_id = state.world.settings.active_note_id.clone();
+            saved_body = state
+                .world
+                .notes
+                .iter()
+                .find(|note| note.id == saved_id)
+                .map(|note| note.body.clone())
+                .unwrap_or_default();
+        });
+        assert!(saved_id.starts_with("note-"));
+        assert_eq!(saved_body, "Fresh body");
+    }
+
+    #[test]
     fn projects_lists_git_files_and_marks_the_selection() {
         let mut rt = runtime();
         rt.frame(0.0);

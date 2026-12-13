@@ -10,6 +10,7 @@
 
 ## Done
 
+- [x] Interactive Notes open/edit + New blank editor (list marks editing/open; live markdown preview)
 - [x] MCP tool approval before chat execution (toolbar Approve/Deny; channels deny while approval is on)
 - [x] Interactive Memory open/edit + active-agent memory_scope UX
 - [x] Interactive Skills attach/detach + editor load for the active agent

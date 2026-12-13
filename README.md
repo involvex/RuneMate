@@ -7,7 +7,7 @@ RuneMate is a local-first personal agent harness. The same Rust UI runs on deskt
 - Talk to one or more named agents. Each agent has a system prompt, optional provider base URL, attached skills, and a memory scope.
 - Keep skills in the app, or import `owner/repo/path` from GitHub. Open a skill to edit it; Attach / Detach toggles it on the active agent (new saves attach automatically).
 - Store memory notes with tags. Open one to edit it; set the active agent's memory scope to `all` or a tag so only matching memories enter the system prompt.
-- Write markdown notes. Fenced code uses rune-kit syntax highlighting.
+- Write markdown notes. Open one to edit it; New clears the editor for a blank draft. Live preview renders below; fenced code uses rune-kit syntax highlighting.
 - Track tasks and ask the selected agent for a daily summary.
 - Watch a trace of model rounds and tool calls.
 - Point a project at a folder. On desktop, RuneMate reads `git status`, lists changed files, and shows the selected file in a diff view.

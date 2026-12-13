@@ -333,6 +333,15 @@ pub fn open_note(state: &mut State, id: &str) {
     commit_settings(state, settings);
 }
 
+pub fn new_note(state: &mut State) {
+    let mut settings = state.world.settings.clone();
+    settings.active_note_id.clear();
+    state.note_title = TextEdit::new("");
+    state.note_body = TextEdit::new("");
+    commit_settings(state, settings);
+    state.status = "New note".into();
+}
+
 pub fn save_note(state: &mut State) {
     let id = if state.world.settings.active_note_id.is_empty() {
         format!("note-{}", state.log.lamport + 1)
