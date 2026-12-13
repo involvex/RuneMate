@@ -160,7 +160,10 @@ pub fn completion_from_sse(body: &str) -> Completion {
         }
         if let Some(deltas) = delta.get("tool_calls").and_then(|v| v.as_array()) {
             for delta in deltas {
-                let index = delta.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
+                let raw = delta.get("index").and_then(|i| i.as_u64()).unwrap_or(0);
+                let Ok(index) = usize::try_from(raw) else {
+                    continue;
+                };
                 if index >= MAX_SSE_TOOL_CALLS {
                     continue;
                 }
@@ -398,13 +401,22 @@ data: [DONE]\n";
     #[test]
     fn ignores_oversized_sse_tool_call_index() {
         let body = "\
-data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":999999,\"id\":\"evil\",\"function\":{\"name\":\"bomb\",\"arguments\":\"{}\"}}]}}]}\n\n\
-data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"echo\",\"arguments\":\"{}\"}}]}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":4000000000,\"id\":\"evil\",\"function\":{\"name\":\"bomb\",\"arguments\":\"{}\"}}]}}]}\n\n\
+data: [DONE]\n";
+        let done = completion_from_sse(body);
+        assert!(done.tool_calls.is_empty());
+    }
+
+    #[test]
+    fn respects_sse_tool_call_index_cap_boundary() {
+        let body = "\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":31,\"id\":\"c31\",\"function\":{\"name\":\"keep\",\"arguments\":\"{}\"}}]}}]}\n\n\
+data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":32,\"id\":\"c32\",\"function\":{\"name\":\"drop\",\"arguments\":\"{}\"}}]}}]}\n\n\
 data: [DONE]\n";
         let done = completion_from_sse(body);
         assert_eq!(done.tool_calls.len(), 1);
-        assert_eq!(done.tool_calls[0].name, "echo");
-        assert_eq!(done.tool_calls[0].id, "c1");
+        assert_eq!(done.tool_calls[0].name, "keep");
+        assert_eq!(done.tool_calls[0].id, "c31");
     }
 
     #[test]
